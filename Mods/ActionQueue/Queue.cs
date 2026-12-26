@@ -2693,7 +2693,8 @@ public static partial class Queue
         string name = step.SubjectName != "" ? step.SubjectName : step.Name;
         if (Bank(game) is not { } bank) { End(step, StepStatus.Skipped, Lang.T("queue.skipped_item_not_game", "skipped: this item is not in the game")); return; }
         if (ItemOf(game, step.TargetId) is not { } item) { End(step, StepStatus.Skipped, NoItem(step.TargetId)); return; }
-        var stacks = bank.Inventory.Stacks.Where(st => st.Item == item && !st.IsPlaceholder && st.Quantity > 0).ToList();
+        // (IsPlaceholder is no sign of an empty stack: the game keeps it on while the stack holds items, to keep its place at 0.)
+        var stacks = bank.Inventory.Stacks.Where(st => st.Item == item && st.Quantity > 0).ToList();
         if (stacks.Any(st => st.IsLocked)) { End(step, StepStatus.Skipped, Lang.F("queue.skipped_locked_your_bank", "skipped: {name} is locked in your bank", ("name", name))); return; }
         long owned = stacks.Sum(st => (long)st.Quantity), keep = (long)Math.Max(0, Math.Floor(step.Amount));
         // A rare drop that was sold stays in the game until it restarts: it is gone all the same.
