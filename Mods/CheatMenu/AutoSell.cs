@@ -44,7 +44,7 @@ public static class AutoSell
         if (s_ids.Count == 0) return 0;
         BankEntity? bank = Actions.Bank(game);
         if (bank == null) return 0;
-        var toSell = bank.Inventory.Stacks.Where(s => s.Quantity > 0 && !s.IsLocked && !s.IsPlaceholder && s_ids.Contains(s.Item.Id))
+        var toSell = bank.Inventory.Stacks.Where(s => s.Quantity > 0 && !s.IsLocked && s_ids.Contains(s.Item.Id))
                          .Select(s => (s.Item, s.Quantity)).ToList();
         int sold = 0;
         foreach (var (item, quantity) in toSell)
