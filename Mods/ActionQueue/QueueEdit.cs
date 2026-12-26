@@ -280,8 +280,8 @@ public static partial class Queue
             foreach (Item made in s_makes.GetValueOrDefault(other.Entity + "|" + other.TargetId) ?? new List<Item>()) unsure.Add(made.Id);
             foreach (string id in UsedBy(other, om)) unsure.Add(id);
         }
-        // what a step uses up: a hunt its own trap and bait (its maker's trap is any one), anything else its costs
-        IEnumerable<string> UsedBy(Step s, Maker m) => s.Entity == HuntingId && Targets.Find(game, s.Entity) is { } hunt
+        // what a step uses up: a hunt its own trap and bait (its maker's trap is any one), fishing its own bait, anything else its costs
+        IEnumerable<string> UsedBy(Step s, Maker m) => s.Entity is HuntingId or FishingId && Targets.Find(game, s.Entity) is { } hunt
             ? Targets.Ingredients(hunt, s.Target) : m.Costs.Select(c => c.Item.Id);
         double Have(string id) => stock.TryGetValue(id, out double n) ? n : ItemOf(game, id) is { } item ? Bank(game)?.Inventory.GetQuantity(item) ?? 0 : 0;
         // An "only if" by its turn: as far as the forecast knows (a level or the wallet as it is now); unknown when it reads an item not judged.
@@ -315,7 +315,7 @@ public static partial class Queue
             foreach (Item made in s_makes.GetValueOrDefault(step.Entity + "|" + step.TargetId) ?? new List<Item>())
                 if (made.Id != product) unsure.Add(made.Id);   // (a spot's other fish, side products: amounts not known)
             // Not judged: an "only if" that may or may not hold, the anvil's way of making (no product), hunts (any trap will do).
-            double? creations = step.HasOthers || taken == null || !string.IsNullOrEmpty(step.Mode) || step.Entity == HuntingId ? null : step.Until switch
+            double? creations = step.HasOthers || taken == null || !string.IsNullOrEmpty(step.Mode) || step.FishBait is { Length: > 0 } || step.Entity == HuntingId ? null : step.Until switch
             {
                 Until.Item when step.Subject == product => Math.Ceiling(Math.Max(0, step.Amount - (step.Ran ? Counted(game, step) : Have(product))) / m.PerAction),
                 Until.Made when step.Subject == product => Math.Ceiling(Math.Max(0, step.Amount - Made(step, step)) / m.PerAction),

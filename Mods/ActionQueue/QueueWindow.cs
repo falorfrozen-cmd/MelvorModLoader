@@ -156,6 +156,10 @@ public sealed partial class QueueWindow
     static readonly bool?[] s_baitChoices = { null, true, false };
     /// <summary>The skill and animal the trap and bait lists were made for ("": none): made afresh only when that changes.</summary>
     string _huntFor = "";
+    // A fishing step's own priority fish and bait (their ids beside them: null "as set", "" none).
+    readonly OptionButton _priorityPick = new() { Visible = false }, _fishBaitPick = new() { Visible = false };
+    readonly List<string?> _priorityIds = new(), _fishBaitIds = new();
+    string? _fishFor;   // the spot the lists are for ("" none, null: to be made again)
     readonly Label _untilLabel = Style.Label(Lang.T("window.label.until", "until"), Style.Text);
     /// <summary>The Do row asks how many to keep (a sale, an equip stack): for tests, which must not read the label's words.</summary>
     bool _keepShown;
@@ -378,10 +382,14 @@ public sealed partial class QueueWindow
         what.AddChild(_target.Control);
         _mode.TooltipText = Lang.T("window.tick_step_makes_recipe_other", "Tick it and this step makes the recipe this other way (as the switch under the recipe on the skill's page);\nuntick it and the step makes it the normal way. The queue sets the game's switch when the step starts.");
         what.AddChild(_mode);
-        _trapPick.TooltipText = Lang.T("window.trap_tooltip", "The trap this hunt uses. With one trap picked the step uses only that one: it is skipped when the bank has none\nand ends when they run out. \"Trap as set\" keeps the Hunting page's choice (or takes one the bank holds).");
+        _trapPick.TooltipText = Lang.T("window.trap_tooltip", "The trap this hunt uses. With one trap picked the step uses only that one: it is skipped when the bank has none\nand ends when they run out. \"Trap as set\" keeps the Hunting page's choice (or takes one the bank holds).\n\"Trapless\" hunts without a trap; it is only listed for animals that allow it, and the step is skipped while it is locked.");
         _baitPick.TooltipText = Lang.T("window.bait_tooltip", "Whether this hunt uses the animal's bait. With the bait on, the step is skipped when the bank has none and ends when it runs out;\n\"Bait as set\" keeps the box on the Hunting page as it is.");
         what.AddChild(_trapPick);
         what.AddChild(_baitPick);
+        _fishBaitPick.TooltipText = Lang.T("window.fish_bait_tooltip", "The bait this step fishes with. With one picked, the step is skipped when the bank has none and ends when it runs out;\n\"Bait as set\" keeps the bait box on the Fishing page as it is.");
+        _fishBaitPick.ItemSelected += _ => PaintEndless();
+        what.AddChild(_priorityPick);
+        what.AddChild(_fishBaitPick);
         Button useNow = _useNow = MakeButton(Lang.T("window.use_my_current_action", "Use my current action"), UseCurrent);
         useNow.TooltipText = Lang.T("window.fills_skill_action_your_character", "Fills in the skill and the action your character is performing right now.");
         what.AddChild(useNow);
@@ -1368,6 +1376,7 @@ public sealed partial class QueueWindow
             _usedUp = Queue.UsedUpToolbeltItems(game);
             _skills = Targets.Skills(game);
             _huntFor = "";   // (another character: its own traps)
+            _fishFor = null;
             FillLevelChoices(game);
             Fill(_skillPick, _skills.Select(s => s.Entity.DisplayName.Text).Append(SellChoice).Append(EquipChoice).Append(UnequipChoice).Append(SwitchChoice));
             Fill(_idleSkill, _skills.Select(s => s.Entity.DisplayName.Text).Prepend(Lang.T("window.nothing", "Nothing")));
@@ -2196,6 +2205,7 @@ public sealed partial class QueueWindow
     {
         GearShown();   // (0.23.0: the loadout row goes with the fight chosen)
         ShowHunt();
+        ShowFishing();
         List<(string Id, string Name)> modes = Pseudo || _skillPick.Selected < 0 || _skillPick.Selected >= _skills.Count || _target.Selected is not { } chosen
             ? new() : Targets.Modes(_skills[_skillPick.Selected].Action, chosen.Value.Id);
         _mode.Visible = modes.Count > 0;
@@ -2214,7 +2224,7 @@ public sealed partial class QueueWindow
         bool hunt = !Pseudo && _skillPick.Selected >= 0 && _skillPick.Selected < _skills.Count && _target.Selected is { }
             && _skills[_skillPick.Selected].Action is GamesByMalcs.Melvor2.Entities.Hunting.HuntingActionComponent;
         string key = hunt ? $"{_skills[_skillPick.Selected].Entity.Id}|{_target.Selected!.Value.Id}" : "";
-        if (key == _huntFor) return;
+        if (key == _huntFor) { if (hunt) MarkTrapless(); return; }   // (it may have been unlocked since)
         _huntFor = key;
         _trapPick.Clear();
         _trapIds.Clear();
@@ -2227,7 +2237,7 @@ public sealed partial class QueueWindow
         _trapPick.AddItem(Lang.T("window.trap_as_set", "Trap as set"));
         _trapIds.Add(null);
         foreach (var (trapId, name) in traps) { _trapPick.AddItem(name); _trapIds.Add(trapId); }
-        if (trapless) AddNoTrap();
+        if (trapless) AddTrapless();
         _trapPick.Select(0);
         _trapPick.Visible = traps.Count > 0 || trapless;
         if (Targets.BaitName(action, id) is { } bait)
@@ -2240,23 +2250,112 @@ public sealed partial class QueueWindow
         }
     }
 
-    void AddNoTrap()
+    static string TraplessName => Lang.T("window.trapless", "Trapless");
+
+    void AddTrapless()
     {
-        _trapPick.AddItem(Lang.T("window.no_trap", "No trap"));
+        _trapPick.AddItem(TraplessName);
         _trapIds.Add("");
+        MarkTrapless();
     }
 
-    /// <summary>An edited hunt step's trap and bait back into their lists ("No trap" kept even when the game does not allow it now).</summary>
+    /// <summary>"Trapless" says when it is locked, and why in its tooltip. It can still be picked, as a locked recipe can:
+    /// an earlier step may unlock it, and the queue skips the step when none did.</summary>
+    void MarkTrapless()
+    {
+        int at = _trapIds.IndexOf("");
+        if (at < 0 || _target.Selected is not { } animal) return;
+        string? why = Targets.TraplessLocked(_skills[_skillPick.Selected].Action, animal.Value.Id);
+        _trapPick.SetItemText(at, why == null ? TraplessName : Lang.T("window.trapless_locked", "Trapless (locked)"));
+        _trapPick.SetItemTooltip(at, why == null ? "" : char.ToUpper(why[0]) + why[1..] + ".");
+    }
+
+    /// <summary>An edited hunt step's trap and bait back into their lists ("Trapless" kept even when the game has no such hunt for the animal).</summary>
     void LoadHunt(Step s)
     {
         if (!_trapPick.Visible && !_baitPick.Visible) return;
         if (_trapPick.Visible)
         {
-            if (s.Mode == "" && !_trapIds.Contains("")) AddNoTrap();
+            if (s.Mode == "" && !_trapIds.Contains("")) AddTrapless();
             _trapPick.Select(Math.Max(0, _trapIds.IndexOf(s.Mode)));
         }
         if (_baitPick.Visible) _baitPick.Select(Math.Max(0, Array.IndexOf(s_baitChoices, s.Bait)));
     }
+
+    /// <summary>
+    /// A fishing spot's priority fish and bait lists, "as set" chosen when the spot is new. The priority list is greyed out,
+    /// with what is missing in its tooltip, until the game allows one there (the Mastery Guild's Skilled Angler rank).
+    /// </summary>
+    void ShowFishing()
+    {
+        ActionComponent? action = !Pseudo && _skillPick.Selected >= 0 && _skillPick.Selected < _skills.Count && _target.Selected is { }
+            && _skills[_skillPick.Selected].Entity.Id == Step.FishingId ? _skills[_skillPick.Selected].Action : null;
+        string id = action == null ? "" : _target.Selected!.Value.Id;
+        var (fish, locked) = action == null ? (new(), "") : Targets.PriorityChoices(action, id);
+        if (id == _fishFor) { if (action != null) LockPriority(locked); return; }   // (the rank may have come meanwhile: what was picked stays)
+        _fishFor = id;
+        _priorityPick.Clear();
+        _priorityIds.Clear();
+        _fishBaitPick.Clear();
+        _fishBaitIds.Clear();
+        _priorityPick.Visible = _fishBaitPick.Visible = false;
+        if (action == null) return;
+        AddFishing(_priorityPick, _priorityIds, null, Lang.T("window.priority_as_set", "Priority as set"));
+        AddFishing(_priorityPick, _priorityIds, "", Lang.T("window.no_priority", "No priority"));
+        foreach (var (fishId, name) in fish) AddFishing(_priorityPick, _priorityIds, fishId, Lang.F("window.priority_fish", "Priority: {fish}", ("fish", name)));
+        _priorityPick.Select(0);
+        LockPriority(locked);
+        _priorityPick.Visible = fish.Count > 0;
+        var baits = Targets.BaitChoices(action);
+        AddFishing(_fishBaitPick, _fishBaitIds, null, Lang.T("window.bait_as_set", "Bait as set"));
+        AddFishing(_fishBaitPick, _fishBaitIds, "", Lang.T("window.no_bait", "No bait"));
+        foreach (var (baitId, name) in baits) AddFishing(_fishBaitPick, _fishBaitIds, baitId, name);
+        _fishBaitPick.Select(0);
+        _fishBaitPick.Visible = baits.Count > 0;
+    }
+
+    /// <summary>Greys the priority list out while the game allows none at the spot. A priority an edited step has already (a
+    /// code from another character) can still be taken off, but no other fish picked.</summary>
+    void LockPriority(string locked)
+    {
+        for (int i = 2; i < _priorityIds.Count; i++) _priorityPick.SetItemDisabled(i, locked != "");
+        _priorityPick.Disabled = locked != "" && _priorityPick.Selected <= 0;
+        _priorityPick.TooltipText = locked != ""
+            ? Lang.F("window.priority_locked_tooltip", "A priority fish cannot be picked at this spot yet: {why}.", ("why", locked))
+            : Lang.T("window.priority_tooltip", "The fish this step gives priority to, as the priority box on the Fishing page does.\n\"Priority as set\" keeps the choice made there.");
+    }
+
+    static void AddFishing(OptionButton pick, List<string?> ids, string? id, string text)
+    {
+        pick.AddItem(text);
+        ids.Add(id);
+    }
+
+    /// <summary>An edited fishing step's priority fish and bait back into their lists. One this game does not have (a code from
+    /// another version) is added to its list, so saving the step does not quietly drop it.</summary>
+    void LoadFishing(Step s)
+    {
+        if (string.IsNullOrEmpty(_fishFor)) return;
+        SelectFishing(_priorityPick, _priorityIds, s.Mode);
+        SelectFishing(_fishBaitPick, _fishBaitIds, s.FishBait);
+        ShowFishing();   // (the same spot: only the lock is looked at again)
+    }
+
+    static void SelectFishing(OptionButton pick, List<string?> ids, string? id)
+    {
+        if (!ids.Contains(id))
+        {
+            AddFishing(pick, ids, id, Lang.F("window.fishing_not_game", "{id} (not here)", ("id", id)));
+            pick.Visible = true;
+        }
+        pick.Select(ids.IndexOf(id));
+    }
+
+    /// <summary>For tests: the fishing step's lists as shown (null when hidden), and choosing in them as a click does.</summary>
+    public string? PriorityShown => _priorityPick.Visible ? _priorityPick.GetItemText(_priorityPick.Selected) + (_priorityPick.Disabled ? " (locked)" : "") : null;
+    public string? FishBaitShown => _fishBaitPick.Visible ? _fishBaitPick.GetItemText(_fishBaitPick.Selected) : null;
+    public void PickPriority(int index) => _priorityPick.Select(index);
+    public void PickFishBait(int index) => _fishBaitPick.Select(index);
 
     /// <summary>For tests: the hunt's trap and bait lists as shown (null when hidden), and choosing in them as a click does.</summary>
     public string? TrapShown => _trapPick.Visible ? _trapPick.GetItemText(_trapPick.Selected) : null;
@@ -3176,12 +3275,22 @@ public sealed partial class QueueWindow
         if (_trapPick.Visible && _trapPick.Selected > 0)
         {
             step.Mode = _trapIds[_trapPick.Selected];
-            step.Name += $" ({_trapPick.GetItemText(_trapPick.Selected)})";
+            step.Name += $" ({(step.Mode == "" ? TraplessName : _trapPick.GetItemText(_trapPick.Selected))})";
         }
         if (_baitPick.Visible && _baitPick.Selected > 0)
         {
             step.Bait = s_baitChoices[_baitPick.Selected];
             step.Name += $" ({_baitPick.GetItemText(_baitPick.Selected)})";
+        }
+        if (_priorityPick.Visible && _priorityPick.Selected > 0)
+        {
+            step.Mode = _priorityIds[_priorityPick.Selected];
+            step.Name += $" ({_priorityPick.GetItemText(_priorityPick.Selected)})";
+        }
+        if (_fishBaitPick.Visible && _fishBaitPick.Selected > 0)
+        {
+            step.FishBait = _fishBaitIds[_fishBaitPick.Selected];
+            step.Name += $" ({_fishBaitPick.GetItemText(_fishBaitPick.Selected)})";
         }
         if (!ReadGoal(step.Until, step.Amount, _item, _levelPick, _nodePick, _eventPick, _taskPick, _toolPick, _currencyPick, out Goal main)) return;
         step.Subject = main.Subject;
@@ -3318,7 +3427,9 @@ public sealed partial class QueueWindow
         ClearGear();
         foreach (OptionButton pick in _ors.Select(r => r.Currency).Prepend(_currencyPick).Append(_ifCurrency)) ResetCurrency(pick);
         _huntFor = "";
+        _fishFor = null;
         ShowHunt();
+        ShowFishing();
     }
 
     /// <summary>The list's Edit: the selected step in the form, ready to be changed and saved back in its place.</summary>
@@ -3399,6 +3510,7 @@ public sealed partial class QueueWindow
         if (_lanePick.Visible) _lanePick.Select(Math.Clamp(s.Lane, 1, _lanePick.ItemCount) - 1);
         if (_mode.Visible) _mode.ButtonPressed = !string.IsNullOrEmpty(s.Mode);
         LoadHunt(s);
+        LoadFishing(s);
         LoadIf(s);   // (0.19.0: for every kind of step, Sell, Equip and go-to too)
         LoadGear(s);   // (0.23.0)
         _editing = s;
@@ -3663,6 +3775,7 @@ public sealed partial class QueueWindow
         if (Pseudo || _skillPick.Selected < 0 || _skillPick.Selected >= _skills.Count || _target.Selected is not { } chosen) return false;
         ActionComponent action = _skills[_skillPick.Selected].Action;
         if (action is GamesByMalcs.Melvor2.Entities.Hunting.HuntingActionComponent) return false;
+        if (_fishBaitPick.Visible && _fishBaitPick.Selected > 1) return false;   // (a bait of its own: the step ends when it runs out)
         // an Agility arena runs out of entry tickets
         if (action is GamesByMalcs.Melvor2.Entities.Agility.AgilityActionComponent agility
             && agility.Courses.FirstOrDefault(c => c.Key.Id == chosen.Value.Id).Key?.EntryCost is { Items.Count: > 0 }) return false;

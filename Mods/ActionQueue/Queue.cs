@@ -107,7 +107,8 @@ public sealed class Step : IGoal
     /// <summary>A recipe's other way of making for this step (Smithing's Sacrificial Anvil): its id to switch it on
     /// when the step starts, "" to switch it off, null (older steps) to leave the game's switch as it is.
     /// For a hunt the same field holds its trap: an item id to use only that trap, "" to hunt without one, null to
-    /// leave it to the game (and to a trap the bank holds).</summary>
+    /// leave it to the game (and to a trap the bank holds). For fishing: the spot's priority fish, an item id, "" for
+    /// none, null to leave the Fishing page's choice.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Mode { get; set; }
 
@@ -116,11 +117,21 @@ public sealed class Step : IGoal
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Bait { get; set; }
 
-    /// <summary>What the step does, with a hunt's own trap and bait (only a hunt reads them).</summary>
-    [JsonIgnore] public Target Target => new(TargetId, Name, Extra) { Trap = Entity == HuntingId ? Mode : null, Bait = Bait };
+    /// <summary>The bait a fishing step fishes with: an item id (the step is over when there is none left), "" for none,
+    /// null (older steps) to leave the bait box as it is.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FishBait { get; set; }
+
+    /// <summary>What the step does, with a hunt's own trap and bait and a fishing step's own priority fish and bait.</summary>
+    [JsonIgnore] public Target Target => new(TargetId, Name, Extra)
+    {
+        Trap = Entity == HuntingId ? Mode : null, Bait = Bait, Priority = Entity == FishingId ? Mode : null, FishBait = Entity == FishingId ? FishBait : null,
+    };
 
     /// <summary>The Hunting skill's id: only its steps read <see cref="Mode"/> as a trap.</summary>
     public const string HuntingId = "MelvorBase:Hunting";
+    /// <summary>The Fishing skill's id: only its steps read <see cref="Mode"/> as a priority fish.</summary>
+    public const string FishingId = "MelvorBase:Fishing";
 
     /// <summary>A second goal: the step is also over when this one is reached (null: only the goal above).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -1042,7 +1053,8 @@ public static partial class Queue
         + (s.Or == null ? "" : $"|or {s.Or.Until}|{s.Or.Amount}|{s.Or.Subject}")
         + (s.More == null ? "" : string.Concat(s.More.Select(g => $"|or {g.Until}|{g.Amount}|{g.Subject}")))
         + (s.If == null ? "" : $"|if {s.If.Until}|{s.If.Amount}|{s.If.Subject}" + (s.If.Than != null ? $"|{s.If.Than}" : ""))
-        + (s.Mode is { Length: > 0 } || s.Mode == "" && s.Entity == Step.HuntingId ? $"|mode {s.Mode}" : "") + (s.Bait == null ? "" : $"|bait {s.Bait}")
+        + (s.Mode is { Length: > 0 } || s.Mode == "" && s.Entity is Step.HuntingId or Step.FishingId ? $"|mode {s.Mode}" : "") + (s.Bait == null ? "" : $"|bait {s.Bait}")
+        + (s.FishBait == null ? "" : $"|fishbait {s.FishBait}")
         + (s.Loadouts is { Count: > 0 } ? "|gear " + string.Join(",", s.Loadouts.Select(r => $"{(r.Monster ? "m:" : "")}{r.Against}={r.Loadout}")) : "")
         + (lanes ? $"|{LaneOf(s)}" : "")));
 
@@ -1589,13 +1601,13 @@ public static partial class Queue
     static Step Copy(Step s) => new()
     {
         Entity = s.Entity, TargetId = s.TargetId, Extra = s.Extra, Name = s.Name,
-        Until = s.Until, Amount = s.Amount, Subject = s.Subject, SubjectName = s.SubjectName, Lane = s.Lane, Mode = s.Mode, Bait = s.Bait, Or = s.Or?.Copy(),
+        Until = s.Until, Amount = s.Amount, Subject = s.Subject, SubjectName = s.SubjectName, Lane = s.Lane, Mode = s.Mode, Bait = s.Bait, FishBait = s.FishBait, Or = s.Or?.Copy(),
         More = s.More is { Count: > 0 } ? s.More.Select(g => g.Copy()).ToList() : null, If = s.If?.Copy(),
         Loadouts = s.Loadouts is { Count: > 0 } ? s.Loadouts.Select(r => r.Copy()).ToList() : null,
     };
 
     static bool Same(Step a, Step b) => a.Entity == b.Entity && a.TargetId == b.TargetId && a.Extra == b.Extra
-        && a.Until == b.Until && a.Amount == b.Amount && a.Subject == b.Subject && LaneOf(a) == LaneOf(b) && a.Mode == b.Mode && a.Bait == b.Bait
+        && a.Until == b.Until && a.Amount == b.Amount && a.Subject == b.Subject && LaneOf(a) == LaneOf(b) && a.Mode == b.Mode && a.Bait == b.Bait && a.FishBait == b.FishBait
         && (a.Or == null ? b.Or == null : a.Or.SameAs(b.Or)) && (a.If == null ? b.If == null : a.If.SameAs(b.If))
         && (a.More?.Count ?? 0) == (b.More?.Count ?? 0) && Enumerable.Range(0, a.More?.Count ?? 0).All(i => a.More![i].SameAs(b.More![i]))
         && (a.Loadouts?.Count ?? 0) == (b.Loadouts?.Count ?? 0) && Enumerable.Range(0, a.Loadouts?.Count ?? 0).All(i => a.Loadouts![i].SameAs(b.Loadouts![i]));
@@ -2190,6 +2202,8 @@ public static partial class Queue
         if (Steps.Any(s => s.Run == RunState.Running && s.Entity == action.Entity.Id)) return Lang.T("queue.not_now_step_using_skill", "not now: a step is using this skill");
         if (action.IsStarted && !doing) return Lang.T("queue.not_now_skill_doing_something", "not now: this skill is doing something else");
         HashSet<string> uses = Targets.Ingredients(action, target);
+        // Fishing also uses up the bait in its bait box: a step waiting for more of that bait left it there.
+        if (BaitSlot(game, action.Entity.Id)?.SelectedBait is { } inBox) uses.Add(inBox.Id);
         if (uses.Count > 0)
             foreach (Step step in Steps.Where(s => s.Run != RunState.Done))
                 if (Targets.Find(game, step.Entity) is { } stepAction
@@ -2605,14 +2619,18 @@ public static partial class Queue
         // switch, a hunt's own trap and bait) takes over only when that way is the one set now.
         bool sameWay = (step.Mode == null || Targets.ModeOf(action, target.Id) == step.Mode)
             && (step.Bait == null || Targets.BaitName(action, target.Id) == null || Targets.UsesBait(action, target.Id) == step.Bait)
+            && Targets.FishBaitIsSet(action, target)
             && Targets.HuntRunOut(action, target, out _) == null;
-        if (Targets.IsDoing(action, target) && sameWay)
+        // (At a fishing spot the step's own priority fish and bait are set as it fishes on.)
+        if (Targets.IsDoing(action, target) && (sameWay || Targets.SetWhileFishing(action, target)))
         {
             if (s_idleOwned && Idle?.Entity == step.Entity) s_idleOwned = false;   // (the idle action's skill is the step's now)
             NowRunning(game, step, action, "took over what was already running");
             return;
         }
-        bool earlier = MoreComing(game, step, action, Targets.HuntAwaited(action, target));
+        // (Locked trapless hunting is no material: only an earlier step can still unlock it, not something that makes its bait.)
+        bool locked = Targets.HuntRunOut(action, target, out string lacks) != null && lacks == "";
+        bool earlier = locked ? EarlierAtWork(step) : MoreComing(game, step, action, Targets.HuntAwaited(action, target));
         string problem;
         if (earlier)
         {
@@ -2648,8 +2666,9 @@ public static partial class Queue
         if (othersAtWork && action.IsStarted && Targets.CanStart(action, target, out _)) StopAction(action);
         MakeRoomFor(game, step, othersAtWork);
         // The step's own choice of the recipe's other way of making (the Sacrificial Anvil switch), as the game's switch sets it.
-        // (A hunt's trap and bait are set as it starts, once it is allowed: a step that is not started leaves them be.)
-        if (step.Mode != null && action is not HuntingActionComponent && !Targets.SetMode(action, target.Id, step.Mode))
+        // (A hunt's trap and bait, and a fishing step's priority fish and bait, are set as it starts, once it is allowed: a
+        // step that is not started leaves them be.)
+        if (step.Mode != null && action is not HuntingActionComponent && step.Entity != Step.FishingId && !Targets.SetMode(action, target.Id, step.Mode))
             Trace($"{Number(step)}: the way of making '{step.Mode}' could not be switched (locked, or not for this recipe)");
         bool started = othersAtWork ?Targets.StartBeside(game, action, target, out problem) : Targets.Start(game, action, target, out problem);
         if (!started)
@@ -2865,6 +2884,13 @@ public static partial class Queue
         int have = slot.Inventory.GetQuantity(item);
         // (none in the bank first: the game keeps a bait chosen after the last one is used, and "done" would hide that)
         if (have <= 0) { End(step, StepStatus.Skipped, Lang.F("queue.skipped_no_bank", "skipped: no {name} in the bank", ("name", name))); return; }
+        // In another lane a step fishes with a bait of its own: changing it would undo that step's choice. (Skipped,
+        // not waited for: that step may go on for ever, and this lane with it.)
+        if (slot.SelectedBait != item && Steps.Any(s => s != step && s.Run == RunState.Running && s.Entity == step.Extra && s.FishBait != null))
+        {
+            End(step, StepStatus.Skipped, Lang.F("queue.skipped_step_own_bait", "skipped: a running {skill} step uses its own bait", ("skill", skill)));
+            return;
+        }
         if (slot.SelectedBait == item) { End(step, StepStatus.Done, Lang.F("queue.done_already_bait_bank", "done: {skill} already uses {name} ({have:N0} in the bank)", ("skill", skill), ("name", name), ("have", have))); return; }
         slot.SelectBait(item);
         bool selected = slot.SelectedBait == item;
@@ -3325,13 +3351,14 @@ public static partial class Queue
             End(step, StepStatus.Done, done);
             return;
         }
-        // A hunt whose own trap or bait has run out: the game would swap to another trap or hunt on without bait, so
-        // the step ends there (or waits, when an earlier step is still making the one it ran out of).
-        if (Targets.HuntRunOut(action, wanted, out _) is { } runOut)
+        // A hunt whose own trap or bait has run out (or a fishing step whose own bait has): the game would swap to another
+        // trap or go on without bait, so the step ends there (or waits, when an earlier step is still making the one it ran out of).
+        if (Targets.HuntRunOut(action, wanted, out string missing) is { } runOut)
         {
             Target awaited = Targets.HuntAwaited(action, wanted);
             if (!action.TryStop()) action.TryStop(force: true);
-            if (MoreComing(game, step, action, awaited)) { step.Pile = 0; step.GrewAt = s_clock; Wait(step, WaitingText(step)); }
+            // (nothing missing: trapless hunting got locked, and no material brings that back)
+            if (missing != "" && MoreComing(game, step, action, awaited)) { step.Pile = 0; step.GrewAt = s_clock; Wait(step, WaitingText(step)); }
             else End(step, StepStatus.Done, Lang.F("state.done_because", "done: {why}", ("why", runOut)));
             return;
         }
@@ -3341,6 +3368,10 @@ public static partial class Queue
             Pause(Lang.T("queue.you_changed_hunt_trap_bait", "You changed this hunt's trap or bait, so the queue is paused."));
             return;
         }
+        // A fishing step's own priority fish or bait, changed on the Fishing page while it runs: put back, and it fishes on.
+        if ((wanted.Priority != null && Targets.ModeOf(action, wanted.Id) != wanted.Priority || !Targets.FishBaitIsSet(action, wanted))
+            && Targets.SetWhileFishing(action, wanted))
+            Trace($"{Number(step)}: its own priority fish or bait was changed, so it was set again");
         // A fight the player can no longer take part in (no ammo left for the weapon, not enough runes for the spell)
         // does not end by itself in the game: the monster keeps hitting while the player stands there. After two
         // seconds of it (not a moment's gear change) the step ends and the queue goes on.

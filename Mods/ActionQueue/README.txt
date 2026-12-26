@@ -622,7 +622,8 @@ Press "Saved queues" at the top of the window.
     goal, AQ7:...; with a step's "only if", AQ8:...; with "below", "fewer than" or two items
     compared in it, AQ9:...; with a bait for Fishing, AQ10:...; with an Unequip step,
     AQ11:...; with a loadout for each monster, AQ12:...; with a currency as a goal, an "only
-    if" or the stop, AQ14:...; with a hunt's own trap or bait, AQ15:...). Paste it in a
+    if" or the stop, AQ14:...; with a hunt's own trap or bait, AQ15:...; with a
+    fishing step's own priority fish or bait, AQ18:...). Paste it in a
     chat. A
     version older than 0.10 cannot read an AQ2 code, one older than 0.12 an AQ3 code, one
     older than 0.13 an AQ4 code, one older than 0.15 an AQ5 code, one older than 0.17 an AQ6
@@ -735,13 +736,28 @@ GOOD TO KNOW
   chosen, or none left, a trap the bank holds); "Bait as set" leaves the bait box as it is.
   A trap picked there is the only one the step uses: it is skipped when the bank has none,
   and ends ("done: out of ...") when they run out, instead of the game swapping to another
-  trap. "No trap" hunts without one, where the game allows it. "[bait]: on" skips the step
-  when the bank has no bait for it and ends it when the bait runs out, instead of hunting on
-  without; "[bait]: off" hunts without bait. When an earlier step makes the trap or bait the
-  step ran out of, it waits for that. The choices are set on the Hunting page as the step
-  starts, stay in saved queues and share codes (AQ15:...), and show in the step's name.
+  trap. "Trapless" hunts without a trap. It is only listed for animals the game has trapless
+  hunting for, and says "(locked)" while its requirements are not met (point at it to see
+  them). A step that is still locked when its turn comes is skipped and says what it needs;
+  one that gets locked while it runs ends. It never uses traps instead. "[bait]: on" skips
+  the step when the bank has no bait for it and ends it when the bait runs out, instead of
+  hunting on without; "[bait]: off" hunts without bait. When an earlier step makes the
+  trap or bait the step ran out of, it waits for that. The choices are set on the Hunting
+  page as the step starts, stay in saved queues and share codes (AQ15:...), and show in
+  the step's name.
   For a step that picked its own trap or bait, changing that on the Hunting page while the
   step runs pauses the queue.
+- Fishing priority and bait: a fishing step has a priority list and a bait list next to it.
+  "Priority as set" and "Bait as set" leave the boxes on the Fishing page as they are; "No
+  priority" and "No bait" clear them. The priority list is greyed out until the game allows a
+  priority fish at that spot (the Skilled Angler rank of the Mastery Guild); its tooltip says
+  what is missing. A step from someone's share code whose priority is still locked for you is
+  skipped. With a bait picked, the step is skipped when the bank has none and ends when it
+  runs out, unless an earlier step makes more: then it waits for that. The choices are set on
+  the Fishing page as the step starts and stay set after it, stay in saved queues and share
+  codes (AQ18:...), and show in the step's name. When one of them
+  is changed on the Fishing page while the step runs, the step sets its own again and fishes
+  on; edit the step to fish with something else.
 - Agility needs a path chosen on the skill's own page first.
 - Agility arenas (and any course with an entry cost): the game pays for the next lap the moment
   a lap ends. When a step reaches its goal with that lap, the queue stops the course before the
