@@ -829,7 +829,7 @@ public static partial class RareItems
     public static (int Items, long Gold) SellMagic(Game game)
     {
         if (Bank(game) is not { } bank) return (0, 0);
-        var magic = bank.Inventory.Stacks.Where(s => s.Quantity > 0 && !s.IsLocked && !s.IsPlaceholder && RecordOf(s.Item) is { Rarity: Rarity.Magic })
+        var magic = bank.Inventory.Stacks.Where(s => s.Quantity > 0 && !s.IsLocked && RecordOf(s.Item) is { Rarity: Rarity.Magic })
             .Select(s => (s.Item, (int)s.Quantity)).ToList();
         long gold = 0;
         int sold = 0;
