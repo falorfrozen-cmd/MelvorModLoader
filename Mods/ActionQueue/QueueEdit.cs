@@ -27,15 +27,36 @@ public static partial class Queue
     public static bool MoveSteps(IReadOnlyCollection<Step> moving, Step? anchor, bool after, int? lane = null)
     {
         var set = new HashSet<Step>(moving.Where(Steps.Contains));
+        foreach (Step loop in set.Where(s => s.IsLoop).ToList()) set.UnionWith(MembersOf(loop));   // (a running loop takes its steps along)
+        // (dropped just below a running loop: among its steps; "after" a loop whose steps are elsewhere in the list: after them)
+        if (anchor != null && after && anchor.IsLoop && MembersOf(anchor).LastOrDefault(s => !set.Contains(s)) is { } lastLeft) anchor = lastLeft;
+        // (a loop dropped among a running loop's steps: after them, or it would take the rest of them as its own)
+        if (anchor is { IsMember: true } && set.Any(s => s.IsLoop) && OwnerOf(anchor) is { } host && !set.Contains(host) && MembersOf(host).LastOrDefault(s => !set.Contains(s)) is { } hostLast)
+        {
+            anchor = hostLast;
+            after = true;
+        }
         if (set.Count == 0 || anchor != null && set.Contains(anchor)) return false;
         List<Step> block = Steps.Where(set.Contains).ToList();
         List<Step> before = Steps.ToList();
+        // A running loop's step stays one only when it lands among its loop's steps; a step dropped between a loop's steps joins it.
+        Step? into = set.Any(s => s.IsLoop) ? null : anchor is { IsMember: true } ? OwnerOf(anchor) : anchor is { IsLoop: true } && after && set.Any(s => OwnerOf(s) == anchor) ? anchor : null;
+        var owners = block.ToDictionary(s => s, OwnerOf);
+        List<Step> open = OpenLoops();
         Steps.RemoveAll(set.Contains);
         int at;
         if (anchor != null) { at = Steps.IndexOf(anchor); at = at < 0 ? Steps.Count : after ? at + 1 : at; }
         else if (lane is { } l && Steps.Any(s => LaneOf(s) == l)) at = Steps.FindLastIndex(s => LaneOf(s) == l) + 1;
         else at = Steps.Count;
         Steps.InsertRange(at, block);
+        bool between = into != null && at + block.Count < Steps.Count && Steps[at + block.Count].IsMember;
+        foreach (Step s in block)
+        {
+            if (s.IsLoop || owners[s] is { } own && set.Contains(own)) continue;   // (a loop, or a step that went along with it)
+            s.InLoop = into != null && (between || owners[s] == into) ? true : null;
+            if (s.IsMember) lane = LaneOf(into!);
+        }
+        LeftEmpty(open);
         bool laneChanged = false;
         bool lanesBefore = before.Select(LaneOf).Distinct().Count() > 1;
         if (lane is { } to)
@@ -60,14 +81,227 @@ public static partial class Queue
         return true;
     }
 
+    /// <summary>
+    /// Move up / down for the chosen steps, as one block. A loop counts as one step with all it holds; steps of a running
+    /// loop move only among its steps. False when they are at the end already, or are of several loops or lanes.
+    /// </summary>
+    public static bool ShiftSteps(IReadOnlyCollection<Step> chosen, int by)
+    {
+        if (Among(chosen) is not { } among) return false;
+        (List<Step> steps, List<Step> all) = among;
+        int first = all.IndexOf(steps[0]), last = all.IndexOf(steps[^1]);
+        Step? anchor = by < 0 ? all.Take(first).LastOrDefault(s => !steps.Contains(s)) : all.Skip(last + 1).FirstOrDefault(s => !steps.Contains(s));
+        return anchor != null && MoveSteps(steps, anchor, after: by > 0);
+    }
+
+    /// <summary>The step the chosen ones go above for "Move to top" (of their lane, or of their running loop); null when they lead it already.</summary>
+    public static Step? TopAnchor(IReadOnlyCollection<Step> chosen)
+    {
+        if (Among(chosen) is not { } among) return null;
+        (List<Step> steps, List<Step> all) = among;
+        Step? anchor = all.FirstOrDefault(s => !steps.Contains(s));
+        return anchor != null && all.IndexOf(anchor) < all.IndexOf(steps[^1]) ? anchor : null;
+    }
+
+    /// <summary>
+    /// The chosen steps, and the steps they move among: a running loop's working steps, or the steps of their lane
+    /// without any loop's. A step whose loop is chosen too goes along with it. Null for a mix of these.
+    /// </summary>
+    static (List<Step> Steps, List<Step> All)? Among(IReadOnlyCollection<Step> chosen)
+    {
+        var steps = Steps.Where(s => chosen.Contains(s) && !(OwnerOf(s) is { } owner && chosen.Contains(owner))).ToList();
+        if (steps.Count == 0) return null;
+        Step? loop = OwnerOf(steps[0]);
+        if (steps.Any(s => OwnerOf(s) != loop)) return null;
+        if (loop != null) return (steps, MembersOf(loop));
+        bool laneMode = LaneMode;
+        if (laneMode && steps.Any(s => LaneOf(s) != LaneOf(steps[0]))) return null;
+        return (steps, Steps.Where(s => !s.IsMember && (!laneMode || LaneOf(s) == LaneOf(steps[0]))).ToList());
+    }
+
+    /// <summary>The loops whose steps are in the queue now.</summary>
+    static List<Step> OpenLoops() => Steps.Where(s => s.IsLoop && MembersOf(s).Count > 0).ToList();
+
+    /// <summary>Those of these loops that have lost all their working steps hold none any more (or their old ones would show again).</summary>
+    static void LeftEmpty(List<Step> open)
+    {
+        foreach (Step loop in open.Where(l => Steps.Contains(l) && MembersOf(l).Count == 0))
+        {
+            loop.Inner = new List<Step>();
+            loop.Name = LoopName(0);
+        }
+    }
+
+    // ---------------------------------------------------------------- a loop's own steps (in the list, under the loop)
+
+    /// <summary>A loop that is in the list and has not put its steps in the queue (those are changed as steps of the queue).</summary>
+    internal static bool LoopEditable(Step loop) => loop.IsLoop && loop.Inner != null && Steps.Contains(loop) && MembersOf(loop).Count == 0;
+
+    /// <summary>A loop in the list that steps can be added to, also while it runs.</summary>
+    internal static bool LoopTakes(Step loop) => loop.IsLoop && loop.Inner != null && Steps.Contains(loop);
+
+    /// <summary>Whether this is one of the loop's steps: in its own list, or a working step while it runs.</summary>
+    internal static bool InThisLoop(Step loop, Step step) => loop.Inner?.Contains(step) == true || OwnerOf(step) == loop;
+
+    /// <summary>Puts steps among a running loop's working steps, after one of them (null: after the last).</summary>
+    static void Join(Step loop, IReadOnlyCollection<Step> steps, Step? anchor, bool after)
+    {
+        List<Step> members = MembersOf(loop);
+        if (anchor == null || !members.Contains(anchor)) { anchor = members[^1]; after = true; }
+        foreach (Step s in steps) { s.InLoop = true; s.Lane = LaneOf(loop); }
+        Steps.InsertRange(Steps.IndexOf(anchor) + (after ? 1 : 0), steps);
+        loop.Name = LoopName(members.Count + steps.Count);
+        if (Running) LineUpAgain(); else SetIndex();
+        Save();
+        RaiseChanged();
+    }
+
+    static void LoopChanged(Step loop)
+    {
+        loop.Name = LoopName(loop.Inner!.Count);
+        Save();
+        RaiseChanged();
+    }
+
+    /// <summary>Where steps go in a loop's own list: before or after this one of its steps (null, or one not there: the end).</summary>
+    static int PlaceIn(List<Step> inner, Step? anchor, bool after) =>
+        anchor != null && inner.IndexOf(anchor) is int i && i >= 0 ? (after ? i + 1 : i) : inner.Count;
+
+    /// <summary>Puts an edited step in the place of one of a loop's steps.</summary>
+    public static bool ReplaceInner(Step loop, Step old, Step step)
+    {
+        int at = loop.Inner?.IndexOf(old) ?? -1;
+        if (at < 0 || !LoopEditable(loop) || step.IsLoop) return false;
+        step.Lane = 1;
+        loop.Inner![at] = step;
+        LoopChanged(loop);
+        return true;
+    }
+
+    /// <summary>Puts new steps into a loop, after one of its steps (null: at its end).</summary>
+    public static bool AddInner(Step loop, IReadOnlyCollection<Step> steps, Step? anchor)
+    {
+        if (steps.Count == 0 || !LoopTakes(loop) || steps.Any(s => s.IsLoop)) return false;
+        if (MembersOf(loop).Count > 0) { Join(loop, steps, anchor, after: true); return true; }
+        foreach (Step s in steps) s.Lane = 1;
+        loop.Inner!.InsertRange(PlaceIn(loop.Inner, anchor, after: true), steps);
+        LoopChanged(loop);
+        return true;
+    }
+
+    /// <summary>Takes some of a loop's steps out of it for good.</summary>
+    public static int RemoveInner(Step loop, IEnumerable<Step> steps)
+    {
+        if (!LoopEditable(loop)) return 0;
+        var set = new HashSet<Step>(steps);
+        int removed = loop.Inner!.RemoveAll(set.Contains);
+        if (removed > 0) LoopChanged(loop);
+        return removed;
+    }
+
+    /// <summary>Moves some of a loop's steps before or after another of its steps (null: to its end).</summary>
+    public static bool MoveInner(Step loop, IReadOnlyCollection<Step> moving, Step? anchor, bool after)
+    {
+        if (!LoopEditable(loop)) return false;
+        List<Step> inner = loop.Inner!;
+        var set = new HashSet<Step>(moving.Where(inner.Contains));
+        if (set.Count == 0 || anchor != null && set.Contains(anchor)) return false;
+        List<Step> before = inner.ToList();
+        List<Step> block = inner.Where(set.Contains).ToList();
+        inner.RemoveAll(set.Contains);
+        inner.InsertRange(PlaceIn(inner, anchor, after), block);
+        if (inner.SequenceEqual(before)) return false;
+        LoopChanged(loop);
+        return true;
+    }
+
+    /// <summary>Move up / down for a loop's steps: past the one before (or after) them.</summary>
+    public static bool ShiftInner(Step loop, IReadOnlyCollection<Step> moving, int by)
+    {
+        if (loop.Inner is not { } inner) return false;
+        var ordered = inner.Where(moving.Contains).ToList();
+        if (ordered.Count == 0) return false;
+        int first = inner.IndexOf(ordered[0]), last = inner.IndexOf(ordered[^1]);
+        Step? anchor = by < 0 ? inner.Take(first).LastOrDefault(s => !ordered.Contains(s)) : inner.Skip(last + 1).FirstOrDefault(s => !ordered.Contains(s));
+        return anchor != null && MoveInner(loop, ordered, anchor, after: by > 0);
+    }
+
+    /// <summary>Moves steps of the list, or of another loop that runs, into a loop, before or after one of its steps (null: to its end).</summary>
+    public static List<Step> MoveIntoLoop(IReadOnlyCollection<Step> moving, Step loop, Step? anchor, bool after)
+    {
+        var block = Steps.Where(moving.Contains).ToList();
+        if (block.Count == 0 || !LoopTakes(loop) || block.Any(s => s.IsLoop || OwnerOf(s) == loop || Running && s.Run is RunState.Running or RunState.Waiting)) return new();
+        foreach (Step s in block) StopOwn(s);
+        bool lanesBefore = Steps.Select(LaneOf).Distinct().Count() > 1;
+        List<Step> open = OpenLoops();
+        Steps.RemoveAll(block.Contains);
+        LeftEmpty(open);
+        foreach (Step left in open.Where(l => MembersOf(l).Count > 0)) left.Name = LoopName(MembersOf(left).Count);
+        if (MembersOf(loop).Count > 0)
+        {
+            LanesLeft(lanesBefore);
+            Join(loop, block, anchor, after);
+            return block;
+        }
+        List<Step> inner = loop.Inner!;
+        var copies = block.Select(InnerCopy).ToList();
+        inner.InsertRange(PlaceIn(inner, anchor, after), copies);
+        if (Steps.Count > 0) LanesLeft(lanesBefore);
+        if (Running) LineUpAgain(); else SetIndex();
+        LoopChanged(loop);
+        return copies;
+    }
+
+    /// <summary>Moves some of a loop's steps into another loop that is not running either, before or after one of its steps.</summary>
+    public static bool MoveToLoop(Step from, IReadOnlyCollection<Step> moving, Step to, Step anchor, bool after)
+    {
+        if (from == to || !LoopEditable(from) || !LoopEditable(to)) return false;
+        var block = from.Inner!.Where(moving.Contains).ToList();
+        if (block.Count == 0) return false;
+        from.Inner!.RemoveAll(block.Contains);
+        from.Name = LoopName(from.Inner.Count);
+        to.Inner!.InsertRange(PlaceIn(to.Inner, anchor, after), block);
+        LoopChanged(to);
+        return true;
+    }
+
+    /// <summary>Takes some of a loop's steps out into the list, before or after a step of the list (null: the end of the lane).</summary>
+    public static List<Step> MoveOutOfLoop(Step loop, IReadOnlyCollection<Step> moving, Step? anchor, bool after, int? lane = null)
+    {
+        if (!LoopEditable(loop)) return new();
+        var block = loop.Inner!.Where(moving.Contains).ToList();
+        if (block.Count == 0) return new();
+        loop.Inner!.RemoveAll(block.Contains);
+        int to = lane ?? (anchor != null ? LaneOf(anchor) : LaneOf(loop));
+        var copies = block.Select(Copy).ToList();
+        foreach (Step c in copies)
+        {
+            c.Lane = Math.Clamp(to, 1, MaxLanes);
+            // out of a loop that is over this round: over too, as with "Ungroup loop" (it does not run again before the round is over)
+            if ((Running || s_resume) && loop.Run == RunState.Done) { c.Run = RunState.Done; c.Ran = Worked(loop); Say(c, loop.Status, loop.State); }
+        }
+        int at = anchor != null && Steps.IndexOf(anchor) is int i && i >= 0 ? (after ? i + 1 : i)
+            : Steps.FindLastIndex(s => LaneOf(s) == to) + 1 is int end && end > 0 ? end : Steps.Count;
+        // Dropped below a running loop: after its steps; between its steps: they become that loop's.
+        if (at > 0 && Steps[at - 1].IsLoop) while (at < Steps.Count && Steps[at].IsMember) at++;
+        if (at < Steps.Count && Steps[at].IsMember && OwnerOf(Steps[at]) is { } host) Join(host, copies, Steps[at], after: false);
+        else Steps.InsertRange(at, copies);
+        if (Running) LineUpAgain(); else SetIndex();
+        LoopChanged(loop);
+        return copies;
+    }
+
     /// <summary>Takes these steps out (the window's Remove with several selected); what a running one started stops, as with one.</summary>
     public static int RemoveSteps(IEnumerable<Step> steps)
     {
         var set = new HashSet<Step>(steps.Where(Steps.Contains));
         if (set.Count == 0) return 0;
+        foreach (Step loop in set.Where(s => s.IsLoop).ToList()) set.UnionWith(MembersOf(loop));
         foreach (Step s in set) StopOwn(s);
         bool lanesBefore = Steps.Select(LaneOf).Distinct().Count() > 1;
+        List<Step> open = OpenLoops();
         Steps.RemoveAll(set.Contains);
+        LeftEmpty(open);
         if (Steps.Count > 0) LanesLeft(lanesBefore);
         if (Steps.Count == 0) Finish(Lang.T("queue.queue_empty", "The queue is empty."));
         else SetIndex();
@@ -92,11 +326,29 @@ public static partial class Queue
         s_onceLanes.RemoveWhere(l => !left.Contains(l));
     }
 
+    /// <summary>
+    /// Copies of chosen steps as they stand on their own, in the list's order: a running loop with the steps it holds now,
+    /// and without its working steps when it is chosen too (else they would come twice, in the loop and after it).
+    /// </summary>
+    public static List<Step> CopiesOf(IEnumerable<Step> chosen)
+    {
+        var set = new HashSet<Step>(chosen);
+        return Steps.Where(s => set.Contains(s) && !(OwnerOf(s) is { } owner && set.Contains(owner)))
+            .Select(s => s.IsLoop && MembersOf(s) is { Count: > 0 } members ? WithInner(s, members) : Copy(s)).ToList();
+    }
+
     /// <summary>Puts new steps (pasted or duplicated copies) in at this place of the list.</summary>
     public static void InsertSteps(int index, IReadOnlyCollection<Step> steps)
     {
         if (steps.Count == 0) return;
-        Steps.InsertRange(Math.Clamp(index, 0, Steps.Count), steps);
+        index = Math.Clamp(index, 0, Steps.Count);
+        // Right after a running loop: after its working steps, or they would become the new steps' own. A loop among them:
+        // after them too (a plain step put there becomes one of the loop's, as a dragged one does).
+        if (index > 0 && Steps[index - 1].IsLoop || steps.Any(s => s.IsLoop))
+            while (index < Steps.Count && Steps[index].IsMember) index++;
+        // Between a running loop's steps: they become the loop's too.
+        else if (index < Steps.Count && Steps[index].IsMember && OwnerOf(Steps[index]) is { } loop) { Join(loop, steps, Steps[index], after: false); return; }
+        Steps.InsertRange(index, steps);
         if (Running) LineUpAgain();
         Save();
         RaiseChanged();
@@ -114,7 +366,7 @@ public static partial class Queue
         List<Step> chosen = Steps.Where(steps.Contains).ToList();
         if (chosen.Count == 0) { message = Lang.T("queue.select_steps_to_save", "Select the steps to save in the list first."); return false; }
         List<int> lanes = chosen.Select(LaneOf).Distinct().ToList();
-        List<Step> copies = chosen.Select(Copy).ToList();
+        List<Step> copies = CopiesOf(chosen);
         var preset = new Preset();
         if (lanes.Count == 1)
         {

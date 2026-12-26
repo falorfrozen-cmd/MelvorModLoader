@@ -163,7 +163,12 @@ public sealed partial class QueueWindow
     // Editing a step in place: the form shows the step, and its button saves it back where it was.
     Button _addButton = null!;
     readonly Button _cancelEdit = new() { Text = Lang.T("window.cancel", "Cancel"), Visible = false };
+    readonly CheckBox _loopEach = new() { Text = Lang.T("window.loop_each", "check after each step"), Visible = false };
     Step? _editing;
+    /// <summary>The loop whose own step <see cref="_editing"/> is (null: a step of the queue).</summary>
+    Step? _editingIn;
+    /// <summary>The loop new steps go into (null: the queue), and the step of it they go after (null: its end).</summary>
+    Step? _addInto, _addAfter;
 
     // "While waiting, and when done, do": an action for the idle time.
     readonly OptionButton _idleSkill = new() { CustomMinimumSize = new Vector2(170, 0) };
@@ -452,7 +457,14 @@ public sealed partial class QueueWindow
         _addButton.AddThemeStyleboxOverride("hover", Style.Box(Style.AccentDim, 5, Style.Accent, 2, 12, 5));
         until.AddChild(_addButton);
         _cancelEdit.TooltipText = Lang.T("window.stop_editing_step_stays_as", "Stop editing: the step stays as it was.");
-        _cancelEdit.Pressed += () => { EndEdit(); Say(Lang.T("window.nothing_was_changed", "Nothing was changed.")); };
+        _cancelEdit.Pressed += () =>
+        {
+            bool adding = _addInto != null;
+            EndEdit();
+            Say(adding ? Lang.T("window.loop_add_over", "New steps go to the queue again.") : Lang.T("window.nothing_was_changed", "Nothing was changed."));
+        };
+        _loopEach.TooltipText = Lang.T("window.loop_each_tip", "Ticked: the goal is looked at each time one of the loop's steps is over, and the loop ends there once it is reached.\n- Unticked: only as each round starts (the loop always finishes a round).");
+        until.AddChild(_loopEach);
         until.AddChild(_cancelEdit);
         _stepForm.AddChild(until);
         // -- the other goals, under the first (0.15.0: up to three rows, "+ or" adds one)
@@ -576,11 +588,24 @@ public sealed partial class QueueWindow
         _table.MultiSelected += CellSelected;
         _table.NothingSelected += () => { _table.DeselectAll(); PaintLaneButton(); };
         _table.GuiInput += ListInput;
+        _table.ItemCollapsed += item =>
+        {
+            if (_syncingRows || (int)item.GetMetadata(0) is not (>= 0 and var at) || at >= _painted.Count || _painted[at].Inner == null) return;
+            Step loop = _painted[at];
+            bool going = at + 1 < _painted.Count && _painted[at + 1].IsMember;
+            if (going) { if (item.Collapsed) _closedLoops.Add(loop); else _closedLoops.Remove(loop); }
+            else if (item.Collapsed) _openLoops.Remove(loop); else _openLoops.Add(loop);
+        };
+        _table.AddThemeConstantOverride("relationship_line_width", 2);
+        _table.AddThemeColorOverride("relationship_line_color", Style.Good);
         _table.SetDragForwarding(Callable.From<Vector2, Variant>(DragData), Callable.From<Vector2, Variant, bool>(CanDrop), Callable.From<Vector2, Variant>(Drop));
         // Right-click on a step: run the queue from it, edit it (0.13.0), copy, paste, duplicate, save, remove (0.21.0).
         _stepMenu = new PopupMenu { Theme = s_theme };
         BuildStepMenu();
         _table.AddChild(_stepMenu);
+        _innerMenu = new PopupMenu { Theme = s_theme };
+        BuildInnerMenu();
+        _table.AddChild(_innerMenu);
         body.AddChild(_table);
 
         // -- the idle action
@@ -1369,7 +1394,7 @@ public sealed partial class QueueWindow
             _skills = Targets.Skills(game);
             _huntFor = "";   // (another character: its own traps)
             FillLevelChoices(game);
-            Fill(_skillPick, _skills.Select(s => s.Entity.DisplayName.Text).Append(SellChoice).Append(EquipChoice).Append(UnequipChoice).Append(SwitchChoice));
+            Fill(_skillPick, _skills.Select(s => s.Entity.DisplayName.Text).Append(SellChoice).Append(EquipChoice).Append(UnequipChoice).Append(SwitchChoice).Append(LoopChoice));
             Fill(_idleSkill, _skills.Select(s => s.Entity.DisplayName.Text).Prepend(Lang.T("window.nothing", "Nothing")));
             // the skills that eat food: the fight first, as the game's own bank lists them
             _foodSkill.Clear();
@@ -1708,18 +1733,21 @@ public sealed partial class QueueWindow
     /// The stop row's task list: every skill's tasks, the skills this queue uses first (a fight: the combat skills),
     /// grouped by skill and tier. Made once each time the window opens, and only when the kind is shown: it is long.
     /// </summary>
+    /// <summary>A task in a list of every skill's tasks (the stop's, a loop's goal): by skill and tier, with its progress.</summary>
+    static PickEntry<string> TaskEntry(Mastery.Task t)
+    {
+        string text = t.Text, progress = Mastery.ProgressText(t);
+        return new PickEntry<string>(t.Id, text, t.Id, Group: t.Skill, Subgroup: t.Tier, Hint: progress,
+            Tooltip: $"{t.Skill}, {t.Tier}: {text}  ({progress})", Muted: t.Done, Keywords: $"{t.Skill} {t.Tier}");
+    }
+
     void FillStopTasks()
     {
         if (_stopTasksFilled) return;
         _stopTasksFilled = true;
         var used = Queue.Steps.SelectMany(st => st.Entity == "MelvorBase:Combat" ? Mastery.CombatSkills : new[] { st.Entity }).ToHashSet();
         var entries = new List<PickEntry<string>>();
-        foreach (Mastery.Task t in Mastery.All(used))
-        {
-            string text = t.Text, progress = Mastery.ProgressText(t);
-            entries.Add(new PickEntry<string>(t.Id, text, t.Id, Group: t.Skill, Subgroup: t.Tier, Hint: progress,
-                Tooltip: $"{t.Skill}, {t.Tier}: {text}  ({progress})", Muted: t.Done, Keywords: $"{t.Skill} {t.Tier}"));
-        }
+        entries.AddRange(Mastery.All(used).Select(TaskEntry));
         bool wasSyncing = _syncing;
         _syncing = true;
         _stopTask.SetEntries(entries, _stopTask.SelectedKey);
@@ -2074,11 +2102,12 @@ public sealed partial class QueueWindow
         PlanResult plan = _plan;
         List<Step> steps = Planner.StepsFor(plan, NewLane, _planSell.ButtonPressed, skipWhenEnough: PlanSkips);
         int added = steps.Count;
-        int first = PutNew(steps);
+        PutNew(steps);
+        int first = steps.Count > 0 ? Queue.NumberOf(steps[0]) : 0;   // (as the list numbers it)
         string itemName = plan.Item.DisplayName.GetPluralText(1);
         if (Queue.AddTop)
-            Say(plan.More ? Lang.P("window.plan_added_more_top", added, "Plan added at the top as step {first}: {count} step to make {asked:N0} more {item}.", "Plan added at the top from step {first}: {count} steps to make {asked:N0} more {item}.", ("first", first + 1), ("asked", plan.Asked), ("item", itemName))
-                : Lang.P("window.plan_added_own_top", added, "Plan added at the top as step {first}: {count} step to own {own:N0} {item}.", "Plan added at the top from step {first}: {count} steps to own {own:N0} {item}.", ("first", first + 1), ("own", plan.Own), ("item", itemName)));
+            Say(plan.More ? Lang.P("window.plan_added_more_top", added, "Plan added at the top as step {first}: {count} step to make {asked:N0} more {item}.", "Plan added at the top from step {first}: {count} steps to make {asked:N0} more {item}.", ("first", first), ("asked", plan.Asked), ("item", itemName))
+                : Lang.P("window.plan_added_own_top", added, "Plan added at the top as step {first}: {count} step to own {own:N0} {item}.", "Plan added at the top from step {first}: {count} steps to own {own:N0} {item}.", ("first", first), ("own", plan.Own), ("item", itemName)));
         else Say(plan.More ? Lang.P("window.plan_added_more", added, "Plan added: {count} step to make {asked:N0} more {item}.", "Plan added: {count} steps to make {asked:N0} more {item}.", ("asked", plan.Asked), ("item", itemName))
             : Lang.P("window.plan_added_own", added, "Plan added: {count} step to own {own:N0} {item}.", "Plan added: {count} steps to own {own:N0} {item}.", ("own", plan.Own), ("item", itemName)));
         _planShown = "";
@@ -2142,6 +2171,7 @@ public sealed partial class QueueWindow
             Rares.Paint(_target, _game, gear);
             return;
         }
+        if (Looping) { _target.SetEntries(new List<PickEntry<Target>>()); return; }
         if (_game != null && Switching) { List<PickEntry<Target>> queues = SavedQueueEntries(); _target.SetEntries(queues, KeyIn(queues, select) ?? queues.FirstOrDefault(e => e.Enabled)?.Key); return; }
         if (_game == null || _skillPick.Selected < 0 || _skillPick.Selected >= _skills.Count) return;
         var (entity, action) = _skills[_skillPick.Selected];
@@ -2550,15 +2580,19 @@ public sealed partial class QueueWindow
     static string EquipChoice => Lang.T("window.choice.equip", "Equip");
     static string SwitchChoice => Lang.T("window.choice.go_to", "Go to a saved queue");
     static string UnequipChoice => Lang.T("window.choice.unequip", "Unequip");
+    static string LoopChoice => Lang.T("window.choice.loop", "Loop until (the selected steps)");
     // (the choices after the skills, in the list's order: sell, equip, unequip (0.22.0), go to a saved queue)
     int SellAt => _skills.Count;
     int EquipAt => _skills.Count + 1;
     int UnequipAt => _skills.Count + 2;
     int SwitchAt => _skills.Count + 3;
+    int LoopAt => _skills.Count + 4;
     bool Selling => _skillPick.Selected >= 0 && _skillPick.Selected == SellAt;
     bool Equipping => _skillPick.Selected >= 0 && _skillPick.Selected == EquipAt;
     bool Unequipping => _skillPick.Selected >= 0 && _skillPick.Selected == UnequipAt;
     bool Switching => _skillPick.Selected >= 0 && _skillPick.Selected == SwitchAt;
+    /// <summary>Loop until: the steps selected in the list become one step that runs them again until its goal is reached.</summary>
+    bool Looping => _skillPick.Selected >= 0 && _skillPick.Selected == LoopAt;
     /// <summary>A step that is not an action: sell, equip, unequip, go to a saved queue.</summary>
     bool Pseudo => Selling || Equipping || Unequipping || Switching;
     bool Astrology => !Pseudo && _skillPick.Selected >= 0 && _skillPick.Selected < _skills.Count
@@ -2599,6 +2633,7 @@ public sealed partial class QueueWindow
             if (kind is Until.Nodes or Until.Event && !astrology) continue;
             if (kind == Until.FoodRunsOut && !food) continue;
             if (kind == Until.ToolRunsOut && !tool) continue;
+            if (Looping && !Step.LoopKind(kind)) continue;
             pick.AddItem(name, (int)kind);
         }
         int index = keep >= 0 ? pick.GetItemIndex(keep) : -1;
@@ -2609,8 +2644,9 @@ public sealed partial class QueueWindow
     {
         PaintThenEquip();
         bool selling = Selling, equipping = Equipping, unequipping = Unequipping, switching = Switching, pseudo = selling || equipping || unequipping || switching;
-        _target.Control.Visible = !selling;
+        _target.Control.Visible = !selling && !Looping;
         _useNow.Visible = _untilPick.Visible = !pseudo;
+        if (Looping) _useNow.Visible = false;
         ShowMode();
         _nodePick.Visible = _eventPick.Visible = false;
         _taskPick.Control.Visible = false;
@@ -2652,13 +2688,16 @@ public sealed partial class QueueWindow
                 : food ? (_foodSkill.ItemCount == 0 ? Lang.T("window.no_skill_game_eats_food", "no skill in this game eats food") : Lang.T("window.makes_food_skill_eats_as", "makes it the food this skill eats, as its own food box does, while the game is open"))
                 : equipping ? Lang.T("window.puts_from_bank_while_game", "puts it on from the bank while the game is open") : "";
             _pseudoNote.Visible = _pseudoNote.Text != "";
+            _loopEach.Visible = false;
             _wasSelling = true;
             PaintEndless();
             return;
         }
-        _pseudoNote.Visible = false;
+        _pseudoNote.Text = Looping ? Lang.T("window.loop_note", "select steps in the list, then Add") : "";
+        _pseudoNote.Visible = Looping;
+        _loopEach.Visible = Looping;
         _foodSkill.Visible = false;
-        _untilLabel.Text = Lang.T("window.label.until", "until");
+        _untilLabel.Text = Looping ? Lang.T("window.label.loop_until", "again until") : Lang.T("window.label.until", "until");
         _keepShown = false;
         _amount.TooltipText = "";
         // widest limit while amounts are saved and restored; the kind's own limit is set below
@@ -2778,7 +2817,17 @@ public sealed partial class QueueWindow
         if (Pseudo || !(Kind == Until.Mastery || OrRows.Any(r => r.Kind == Until.Mastery))) return;
         var entries = new List<PickEntry<string>>();
         string entity = "", targetId = "", targetName = "", first = "";
-        if (_game != null && _skillPick.Selected >= 0 && _skillPick.Selected < _skills.Count)
+        if (Looping)
+        {
+            // A loop has no skill of its own: every task, those of its steps' skills (the steps selected in the list, or
+            // the loop's own) on top, by skill and tier, as the queue's stop lists them.
+            var used = SelectedSteps().SelectMany(s => s.IsLoop ? (s.Inner ?? new List<Step>()).Concat(Queue.MembersOf(s)) : new[] { s })
+                .SelectMany(s => s.Entity == "MelvorBase:Combat" ? Mastery.CombatSkills : new[] { s.Entity }).ToHashSet();
+            entity = "loop:" + string.Join(",", used.OrderBy(e => e, StringComparer.Ordinal));
+            if ($"{entity}|" == _tasksFor && !_tasksStale) return;   // (the key as it is kept below: no target)
+            entries.AddRange(Mastery.All(used).Select(TaskEntry));
+        }
+        else if (_game != null && _skillPick.Selected >= 0 && _skillPick.Selected < _skills.Count)
         {
             var (skill, action) = _skills[_skillPick.Selected];
             entity = skill.Id;
@@ -3085,6 +3134,11 @@ public sealed partial class QueueWindow
             Say(Lang.T("window.gear.pick_first", "Pick a loadout for a combat style or a monster, or untick \"switch loadout for each monster\"."));
             return;
         }
+        if (_editing is { IsLoop: true } && !Looping)
+        {
+            Say(Lang.T("window.loop_stays_loop", "A loop stays a loop: choose \"Loop until\" again to change its goal, or right-click it and \"Ungroup loop\" first."));
+            return;
+        }
         if (Selling)
         {
             if (_item.Selected is not { } toSell) { Say(Lang.T("window.pick_item_sell_first", "Pick the item to sell first.")); return; }
@@ -3153,10 +3207,31 @@ public sealed partial class QueueWindow
         {
             if (_target.Selected is not { Enabled: true } saved || saved.Key == "") { Say(Lang.T("window.save_queue_under_saved_queues", "Save a queue under \"Saved queues\" first, then choose it here.")); return; }
             var go = new Step { Entity = Step.SwitchEntity, TargetId = saved.Value.Id, Name = $"Go to saved queue: {saved.Value.Id}", Lane = NewLane };
-            if (_editing != null) { Put(go); return; }
+            if (_editing != null || _addInto != null) { Put(go); return; }
             go.If = _ifForAdd?.Copy();
             PutNew(new[] { go });
             Say(Lang.F("window.added_when_every_step_before", "Added: {name}. When every step before it is over, the queue goes on with '{queue}'.", ("name", Queue.Shown(go)), ("queue", saved.Value.Id)));
+            return;
+        }
+        if (Looping)
+        {
+            if (_editingIn != null || _addInto != null) { Say(Lang.T("queue.loop_inside_loop", "These are a loop's own steps: a loop cannot hold another loop.")); return; }
+            var loop = new Step { Entity = Step.LoopEntity, TargetId = "loop", Until = Kind, Amount = _amount.Value, CheckEach = _loopEach.ButtonPressed ? true : null };
+            if (!ReadGoals(loop)) return;
+            if (_editing is { IsLoop: true } old)
+            {
+                loop.Name = old.Name;
+                loop.Lane = old.Lane;
+                loop.Inner = old.Inner?.ToList();
+                if (_openLoops.Remove(old)) _openLoops.Add(loop);
+                if (_closedLoops.Remove(old)) _closedLoops.Add(loop);
+                Put(loop);
+                return;
+            }
+            loop.If = _ifForAdd?.Copy();
+            if (Queue.Wrap(SelectedSteps(), loop, out string why) == null) { Say(why); return; }
+            EndEdit();
+            Say(Lang.F("window.loop_added", "The steps are now one step: {name}, {goal}.", ("name", Queue.Shown(loop)), ("goal", loop.Goal)));
             return;
         }
         if (_skillPick.Selected < 0 || _target.Selected is not { } chosen) { Say(Lang.T("window.choose_what_do_first", "Choose what to do first.")); return; }
@@ -3183,20 +3258,27 @@ public sealed partial class QueueWindow
             step.Bait = s_baitChoices[_baitPick.Selected];
             step.Name += $" ({_baitPick.GetItemText(_baitPick.Selected)})";
         }
-        if (!ReadGoal(step.Until, step.Amount, _item, _levelPick, _nodePick, _eventPick, _taskPick, _toolPick, _currencyPick, out Goal main)) return;
+        if (!ReadGoals(step)) return;
+        bool adding = _editing == null;
+        Put(step);
+        if (adding) AddThenEquip(step);
+    }
+
+    /// <summary>The form's goals into a new step: its own and the "or" rows. False (and said why) when one is not complete.</summary>
+    bool ReadGoals(Step step)
+    {
+        if (!ReadGoal(step.Until, step.Amount, _item, _levelPick, _nodePick, _eventPick, _taskPick, _toolPick, _currencyPick, out Goal main)) return false;
         step.Subject = main.Subject;
         step.SubjectName = main.SubjectName;
         step.Amount = main.Amount;
         var others = new List<Goal>();
         foreach (GoalRow r in OrRows)
         {
-            if (!ReadGoal(r.Kind, r.Amount.Value, r.Item, r.Level, r.Node, r.Event, r.Task, r.Tool, r.Currency, out Goal or)) return;
+            if (!ReadGoal(r.Kind, r.Amount.Value, r.Item, r.Level, r.Node, r.Event, r.Task, r.Tool, r.Currency, out Goal or)) return false;
             others.Add(or);
         }
         step.SetOthers(others);
-        bool adding = _editing == null;
-        Put(step);
-        if (adding) AddThenEquip(step);
+        return true;
     }
 
     /// <summary>
@@ -3276,33 +3358,104 @@ public sealed partial class QueueWindow
     /// <summary>"Add step" / "Add these steps to the queue", or with "Add at the top" ticked the same "at the top" (0.25.0).</summary>
     void PaintAddLabels()
     {
-        if (_editing == null) _addButton.Text = Queue.AddTop ? Lang.T("window.add_step_top", "Add step at the top") : Lang.T("window.add_step", "Add step");
+        if (_editing == null) _addButton.Text = _addInto != null ? Lang.T("window.add_to_loop", "Add to the loop") : Queue.AddTop ? Lang.T("window.add_step_top", "Add step at the top") : Lang.T("window.add_step", "Add step");
         _planAdd.Text = Queue.AddTop ? Lang.T("window.add_these_steps_top", "Add these steps at the top") : Lang.T("window.add_these_steps_queue", "Add these steps to the queue");
     }
 
     /// <summary>A new step goes at the end (or the top); a step being edited goes back in its place.</summary>
     void Put(Step step)
     {
+        FollowLoop();
         step.If = _ifForAdd?.Copy();
         step.Loadouts = step.Entity == "MelvorBase:Combat" ? Queue.CleanLoadouts(_gearForAdd) : null;
+        if (_editingIn is { } loop && _editing is { } old)
+        {
+            if (step.IsLoop || !Queue.ReplaceInner(loop, old, step)) { Say(Lang.T("window.loop_step_not_saved", "Not saved: the loop is running, or a loop cannot hold another loop.")); return; }
+            EndEdit();
+            SelectInner(loop, new[] { step });
+            Say(Lang.F("window.loop_step_changed", "Loop step changed: {name}, {goal}.", ("name", Queue.Shown(step)), ("goal", step.Goal)));
+            return;
+        }
+        if (_addInto != null)
+        {
+            if (AddToLoop(new[] { step })) Say(Lang.F("window.added_to_loop", "Added to the loop: {name}, {goal}. Add the next one, or press Done.", ("name", Queue.Shown(step)), ("goal", step.Goal)));
+            return;
+        }
         int at = _editing == null ? -1 : Queue.Steps.IndexOf(_editing);
         if (at >= 0)
         {
             Queue.ReplaceAt(at, step);
             EndEdit();
-            Say(Lang.F("window.step_changed", "Step {number} changed: {name}, {goal}.", ("number", at + 1), ("name", Queue.Shown(step)), ("goal", step.Goal)));
+            Say(Lang.F("window.step_changed", "Step {number} changed: {name}, {goal}.", ("number", Queue.NumberOf(step)), ("name", Queue.Shown(step)), ("goal", step.Goal)));
             return;
         }
         EndEdit();
-        int put = PutNew(new[] { step });
-        Say(Queue.AddTop ? Lang.F("window.added_top", "Added at the top as step {number}: {name}, {goal}.", ("number", put + 1), ("name", Queue.Shown(step)), ("goal", step.Goal))
+        PutNew(new[] { step });
+        Say(Queue.AddTop ? Lang.F("window.added_top", "Added at the top as step {number}: {name}, {goal}.", ("number", Queue.NumberOf(step)), ("name", Queue.Shown(step)), ("goal", step.Goal))
             : Lang.F("window.added", "Added: {name}, {goal}.", ("name", Queue.Shown(step)), ("goal", step.Goal)));
+    }
+
+    /// <summary>New steps into the loop chosen in its menu, each after the one before. False (and said why) when it cannot be changed now.</summary>
+    bool AddToLoop(IReadOnlyCollection<Step> steps)
+    {
+        if (_addInto is not { } loop) return false;
+        FollowLoop();
+        if (!Queue.AddInner(loop, steps, _addAfter)) { Say(Lang.T("queue.loop_inside_loop", "These are a loop's own steps: a loop cannot hold another loop.")); return false; }
+        if (_addAfter != null) _addAfter = steps.Last();
+        ShowInLoop(loop, steps);
+        return true;
+    }
+
+    /// <summary>A loop's steps selected in the list, whether it runs (they are rows of the queue then) or not.</summary>
+    void ShowInLoop(Step loop, IReadOnlyCollection<Step> steps)
+    {
+        if (steps.All(Queue.Steps.Contains)) SelectSteps(steps.ToList());
+        else SelectInner(loop, steps);
+    }
+
+    /// <summary>The form adds to this loop until Done is pressed: after one of its steps, or at its end.</summary>
+    void StartAddToLoop(Step loop, Step? after)
+    {
+        EndEdit();
+        if (!Queue.LoopTakes(loop)) return;
+        ShowStepForm();
+        if (Looping)
+        {
+            _skillPick.Select(0);
+            _skillPick.EmitSignal(OptionButton.SignalName.ItemSelected, 0);
+        }
+        _addInto = loop;
+        _addAfter = after;
+        _cancelEdit.Text = Lang.T("window.done", "Done");
+        _cancelEdit.TooltipText = Lang.T("window.loop_add_stop", "Stop adding to the loop: new steps go to the queue again.");
+        _cancelEdit.Visible = true;
+        PaintAddLabels();
+        Say(after == null ? Lang.T("window.loop_add_end", "New steps go to the end of the loop: choose one above and press \"Add to the loop\".")
+            : Lang.F("window.loop_add_after", "New steps go into the loop after {name}: choose one above and press \"Add to the loop\".", ("name", Queue.Shown(after))));
+    }
+
+    /// <summary>
+    /// A loop that starts or ends puts copies in the place of its steps: the step open in the form, and the one new steps
+    /// go after, are those copies from then on.
+    /// </summary>
+    void FollowLoop()
+    {
+        while (_addAfter?.Now is { } next) _addAfter = next;
+        if (_editing?.Now == null) return;
+        while (_editing.Now is { } next) _editing = next;
+        _editingIn = Queue.Steps.Contains(_editing) ? null : Queue.Steps.FirstOrDefault(s => s.Inner?.Contains(_editing) == true);
+        if (_editingIn != null) _addButton.Text = Lang.T("window.save_loop_step", "Save the loop's step");   // (else the list's painting says which step)
     }
 
     void EndEdit()
     {
         bool wasEditing = _editing != null;
+        _addInto = _addAfter = null;
+        _cancelEdit.Text = Lang.T("window.cancel", "Cancel");
+        _cancelEdit.TooltipText = Lang.T("window.stop_editing_step_stays_as", "Stop editing: the step stays as it was.");
         _editing = null;
+        _editingIn = null;
+        _loopEach.ButtonPressed = false;
         if (wasEditing && _repainting == 0) Repaint();   // (its mark in the list goes)
         // a food step edited for a skill this game does not have left the skill list empty: the next food gets the first skill
         if (_foodSkill.Selected < 0 && _foodSkill.ItemCount > 0) _foodSkill.Select(0);
@@ -3331,15 +3484,28 @@ public sealed partial class QueueWindow
 
     void EditSelectedNow()
     {
+        if (_addInto != null) EndEdit();
         int index = SelectedIndex();
-        if (index < 0 || index >= Queue.Steps.Count) { Say(Lang.T("window.select_step_list_first_then_2", "Select a step in the list first, then press Edit.")); return; }
-        Step s = Queue.Steps[index];
+        Step s;
+        Step? inLoop = null;
+        if (SelectedInner() is { Steps.Count: > 0 } sel)
+        {
+            inLoop = sel.Loop;
+            s = sel.Steps[0];
+            index = -1;
+        }
+        else
+        {
+            if (index < 0 || index >= Queue.Steps.Count) { Say(Lang.T("window.select_step_list_first_then_2", "Select a step in the list first, then press Edit.")); return; }
+            s = Queue.Steps[index];
+        }
         int skill = s.Entity switch
         {
             Step.SellEntity => SellAt,
             Step.EquipEntity => EquipAt,
             Step.UnequipEntity => UnequipAt,
             Step.SwitchEntity => SwitchAt,
+            Step.LoopEntity => LoopAt,
             _ => _skills.FindIndex(x => x.Entity.Id == s.Entity),
         };
         if (skill < 0) { Say(Lang.T("window.step_skill_not_list_here", "This step's skill is not on the list here, so it cannot be edited (remove it and add it again).")); return; }
@@ -3402,11 +3568,20 @@ public sealed partial class QueueWindow
         LoadIf(s);   // (0.19.0: for every kind of step, Sell, Equip and go-to too)
         LoadGear(s);   // (0.23.0)
         _editing = s;
+        _editingIn = inLoop;
+        _loopEach.ButtonPressed = s.CheckEach == true;
         Repaint();   // (the row being edited is marked in the list)
         Callable.From(() => { if (!_disposed && _editing == s) ScrollToStep(s); }).CallDeferred();   // (the form above may have grown)
-        _addButton.Text = Lang.F("window.save_step", "Save step {number}", ("number", index + 1));
         _cancelEdit.Visible = true;
-        Say(Lang.F("window.editing_step_change_above_press", "Editing step {number}: change it above and press \"Save step {number}\" (or Cancel).{foodNote}", ("number", index + 1), ("foodNote", foodNote)));
+        if (inLoop != null)
+        {
+            _addButton.Text = Lang.T("window.save_loop_step", "Save the loop's step");
+            Say(Lang.T("window.editing_loop_step", "Editing a step of the loop: change it above and press \"Save the loop's step\" (or Cancel).") + foodNote);
+            return;
+        }
+        int number = Queue.NumberOf(s);
+        _addButton.Text = Lang.F("window.save_step", "Save step {number}", ("number", number));
+        Say(Lang.F("window.editing_step_change_above_press", "Editing step {number}: change it above and press \"Save step {number}\" (or Cancel).{foodNote}", ("number", number), ("foodNote", foodNote)));
     }
 
     /// <summary>Puts a goal's item, skill, node kind or event back into its pickers.</summary>
@@ -3512,12 +3687,19 @@ public sealed partial class QueueWindow
 
 
     /// <summary>The step rows of the list, in order (under lane headings when there are lanes).</summary>
-    IEnumerable<TreeItem> StepRows()
+    IEnumerable<TreeItem> StepRows() => AllRows().Where(r => (int)r.GetMetadata(0) >= 0);
+
+    /// <summary>Every row of the list in order: lane headings, steps, and a loop's own steps under it.</summary>
+    IEnumerable<TreeItem> AllRows()
     {
         for (TreeItem? row = _table.GetRoot()?.GetFirstChild(); row != null; row = row.GetNext())
         {
-            if ((int)row.GetMetadata(0) >= 0) yield return row;
-            for (TreeItem? child = row.GetFirstChild(); child != null; child = child.GetNext()) yield return child;
+            yield return row;
+            for (TreeItem? child = row.GetFirstChild(); child != null; child = child.GetNext())
+            {
+                yield return child;
+                for (TreeItem? inner = child.GetFirstChild(); inner != null; inner = inner.GetNext()) yield return inner;
+            }
         }
     }
 
@@ -3544,8 +3726,11 @@ public sealed partial class QueueWindow
             })
             : "";
         if (Queue.Running && step.Run == RunState.Running)
-            return (left == "" ? Queue.Duration(step.Seconds) : $"{Queue.Duration(step.Seconds)} · {left}",
-                Lang.F("window.running_waiting_pauses_do_not", "Running for {duration} (waiting and pauses do not count).{lastTime}", ("duration", Queue.Duration(step.Seconds)), ("lastTime", lastTime)) + leftTip);
+        {
+            double ran = step.IsLoop ? step.LoopSeconds : step.Seconds;   // (a loop: the time its steps have run)
+            return (left == "" ? Queue.Duration(ran) : $"{Queue.Duration(ran)} · {left}",
+                Lang.F("window.running_waiting_pauses_do_not", "Running for {duration} (waiting and pauses do not count).{lastTime}", ("duration", Queue.Duration(ran)), ("lastTime", lastTime)) + leftTip);
+        }
         if (step.Seconds >= 1 && step.Run == RunState.Done)
             return (Queue.Duration(step.Seconds), step.Status == StepStatus.Done ? Lang.F("window.took", "It took {duration}.", ("duration", Queue.Duration(step.Seconds))) : Lang.F("window.ran_before_stopped", "It ran for {duration} before it stopped.", ("duration", Queue.Duration(step.Seconds))));
         if (step.Seconds >= 1) return (left == "" ? Queue.Duration(step.Seconds) : $"{Queue.Duration(step.Seconds)} · {left}", Lang.F("window.has_run_so_far", "It has run for {duration} so far.", ("duration", Queue.Duration(step.Seconds))) + leftTip);
@@ -3562,7 +3747,8 @@ public sealed partial class QueueWindow
     {
         int index = SelectedIndex();
         if (index < 0 || index >= Queue.Steps.Count) { Say(Lang.T("window.select_step_list_first_then", "Select a step in the list first, then press \"Run from here\".")); return; }
-        if (Queue.RunFrom(index)) SelectRow(index);
+        Step step = Queue.Steps[index];
+        if (Queue.RunFrom(index)) SelectRow(Queue.Steps.IndexOf(step));   // (a loop above it may have taken its steps back)
     }
 
     /// <summary>For tests: "Run from here" on a step, as the button does; whether the button can be pressed; the right-click menu.</summary>
@@ -3593,11 +3779,13 @@ public sealed partial class QueueWindow
         // Edit and "Run from here" are for one step; with several selected they wait (0.21.0).
         if (_runFrom != null) _runFrom.Disabled = index < 0 || index >= Queue.Steps.Count || count > 1;
         bool none = count == 0 || index < 0 || index >= Queue.Steps.Count;
+        _laneButton.Disabled = none;
+        // A loop's own steps: Edit, Move and Remove work on them.
+        if (none && _table != null && SelectedInner() is { Steps.Count: > 0 } inner && Queue.LoopEditable(inner.Loop)) { none = false; count = inner.Steps.Count; }
         if (_editButton != null) _editButton.Disabled = none || count > 1;
         if (_removeButton != null) _removeButton.Disabled = none;
         if (_moveUp != null) _moveUp.Disabled = none;
         if (_moveDown != null) _moveDown.Disabled = none;
-        _laneButton.Disabled = none;
         if (_selectedLabel != null)
             _selectedLabel.Text = count > 1 ? Lang.F("window.selected_n", "{count} selected:", ("count", count)) : Lang.T("window.selected_step", "Selected step:");
         _laneButton.Text = index >= 0 && index < Queue.Steps.Count ? Lang.F("window.lane_2", "Lane {lane} > {next}", ("lane", Math.Clamp(Queue.Steps[index].Lane, 1, Queue.MaxLanes)), ("next", Math.Clamp(Queue.Steps[index].Lane, 1, Queue.MaxLanes) % LanesOffered() + 1)) : Lang.T("window.change_lane", "Change lane");
@@ -3732,6 +3920,33 @@ public sealed partial class QueueWindow
     public void PressRemoveFinished() => RemoveFinished();
     public bool RemoveFinishedEnabled => !_removeDone.Disabled;
 
+    /// <summary>The loops whose own steps are shown under them (the arrow in front of the loop).</summary>
+    readonly HashSet<Step> _openLoops = new();
+    /// <summary>Running loops the player closed (a running loop shows its steps otherwise).</summary>
+    readonly HashSet<Step> _closedLoops = new();
+
+    /// <summary>A loop's own steps, under its row: no number (they are not steps of the queue), the arrow shows or hides them.</summary>
+    void PaintInner(TreeItem row, Step loop, int index)
+    {
+        List<Step> inner = loop.Inner!;
+        for (int j = 0; j < inner.Count; j++)
+        {
+            Step s = inner[j];
+            TreeItem child = _table.CreateItem(row);
+            child.SetMetadata(0, InnerRow);
+            child.SetMetadata(1, index);
+            child.SetMetadata(2, j);
+            child.SetText(1, Queue.Shown(s));
+            child.SetIcon(1, IconOf(s));
+            child.SetIconMaxWidth(1, 18);
+            child.SetTooltipText(1, Queue.Shown(s));
+            child.SetText(2, s.Goal);
+            child.SetTooltipText(2, s.Goal);
+            for (int c = 0; c < _table.Columns; c++) child.SetCustomBgColor(c, new Color(Style.Accent, ReferenceEquals(s, _editing) ? 0.22f : 0.06f));
+            if (ReferenceEquals(s, _editing)) child.SetCustomColor(1, Style.Accent);   // (the step open in the form above)
+        }
+    }
+
     int _repainting;
 
     void Repaint()
@@ -3745,10 +3960,12 @@ public sealed partial class QueueWindow
     void RepaintNow()
     {
         // A drag under way keeps its rows: the list is painted again once it is let go (Codex and Gemini).
-        if (_dragSteps != null && _table.GetViewport()?.GuiIsDragging() == true) { _repaintLater = true; return; }
+        if ((_dragSteps != null || _dragInner != null) && _table.GetViewport()?.GuiIsDragging() == true) { _repaintLater = true; return; }
+        FollowLoop();
         int focus = SelectedIndex();
         Step? focused = focus >= 0 && focus < Queue.Steps.Count ? Queue.Steps[focus] : null;
         List<Step> keep = SelectedSteps();
+        var keepInner = SelectedInner();
         Dictionary<Step, string> short_ = Queue.Shortages();
         _painted = Queue.Steps.ToList();
         _repaintLater = false;
@@ -3772,6 +3989,7 @@ public sealed partial class QueueWindow
             }
         // With lanes: one heading per lane, its steps under it.
         bool laneMode = Queue.LaneMode;
+        _table.AddThemeConstantOverride("draw_relationship_lines", laneMode ? 0 : 1);   // (the bracket in front of a loop's steps)
         var headings = new Dictionary<int, TreeItem>();
         if (laneMode)
             foreach (int lane in Queue.Steps.Select(st => Math.Clamp(st.Lane, 1, Queue.MaxLanes)).Distinct().OrderBy(l => l))
@@ -3779,21 +3997,26 @@ public sealed partial class QueueWindow
                 TreeItem heading = _table.CreateItem(root);
                 heading.SetMetadata(0, -1);
                 heading.SetMetadata(1, lane);   // (a drop on it moves the dragged steps into this lane)
-                var mine = Queue.Steps.Where(st => Math.Clamp(st.Lane, 1, Queue.MaxLanes) == lane).ToList();
+                var mine = Queue.Steps.Where(st => Math.Clamp(st.Lane, 1, Queue.MaxLanes) == lane && !st.IsMember).ToList();   // (a running loop's steps are its own)
                 Step? at = Queue.Head(lane);   // (the step that runs, also when a new one was put above it)
                 heading.SetText(1, Lang.F("window.lane", "Lane {lane}", ("lane", lane)));
-                heading.SetText(3, !Queue.Running ? Lang.P("window.step_count", mine.Count, "{count} step", "{count} steps") : at == null ? Lang.T("window.finished", "finished") : Lang.F("window.at_step", "at step {number}", ("number", Queue.Steps.IndexOf(at) + 1)));
+                heading.SetText(3, !Queue.Running ? Lang.P("window.step_count", mine.Count, "{count} step", "{count} steps") : at == null ? Lang.T("window.finished", "finished") : Lang.F("window.at_step", "at step {number}", ("number", Queue.NumberOf(at))));
                 for (int c = 0; c < _table.Columns; c++) { heading.SetCustomColor(c, Style.Accent); heading.SetSelectable(c, false); }
                 headings[lane] = heading;
             }
+        TreeItem? loopRow = null;
+        int number = 0;
         for (int i = 0; i < Queue.Steps.Count; i++)
         {
             Step step = Queue.Steps[i];
-            bool current = Queue.Running && step.Run == RunState.Running;
+            bool current = Queue.Running && Queue.AtWork(step);
             bool waiting = Queue.Running && step.Run == RunState.Waiting;
-            TreeItem row = _table.CreateItem(laneMode ? headings[Math.Clamp(step.Lane, 1, Queue.MaxLanes)] : root);
+            // A running loop's own steps sit under it, without a number (they are the loop's, not the queue's).
+            bool member = step.IsMember && loopRow != null;
+            TreeItem row = _table.CreateItem(member ? loopRow : laneMode ? headings[Math.Clamp(step.Lane, 1, Queue.MaxLanes)] : root);
             row.SetMetadata(0, i);
-            row.SetText(0, (i + 1).ToString());
+            row.SetText(0, member ? "" : (++number).ToString());
+            if (!member) loopRow = step.IsLoop ? row : null;
             row.SetText(1, Queue.Shown(step));
             row.SetIcon(1, IconOf(step));
             row.SetIconMaxWidth(1, 18);
@@ -3826,20 +4049,35 @@ public sealed partial class QueueWindow
             row.SetCustomColor(3, step.Status == StepStatus.Skipped ? Style.Bad : current ? Style.Good : waiting || shortShown ? Style.Accent : Style.Muted);
             if (current)
                 for (int c = 0; c < _table.Columns; c++) row.SetCustomBgColor(c, new Color(Style.GoodDim, 0.55f));
+            else if (member)
+                for (int c = 0; c < _table.Columns; c++) row.SetCustomBgColor(c, new Color(Style.Accent, 0.06f));
+            if (step.IsLoop && step.Run == RunState.Running)
+            {
+                row.SetCustomColor(3, Style.Good);
+                for (int c = 0; c < _table.Columns; c++) row.SetCustomBgColor(c, new Color(Style.GoodDim, 0.25f));
+            }
+            if (step.IsLoop)
+            {
+                bool going = i + 1 < Queue.Steps.Count && Queue.Steps[i + 1].IsMember;
+                if (!going && step.Inner != null) PaintInner(row, step, i);
+                // (a running loop shows its steps unless it was closed while it ran)
+                row.Collapsed = going ? _closedLoops.Contains(step) : !_openLoops.Contains(step);
+            }
             // (0.25.2) the step open in the form above stands out, so it is clear which one "Save step" changes
             if (ReferenceEquals(step, _editing))
             {
                 // (the selected row's own colour is drawn over this background, so the name is in the accent colour too)
                 if (!current) for (int c = 0; c < _table.Columns; c++) row.SetCustomBgColor(c, new Color(Style.Accent, 0.22f));
                 row.SetCustomColor(1, Style.Accent);
-                row.SetText(0, "> " + (i + 1));
-                _addButton.Text = Lang.F("window.save_step", "Save step {number}", ("number", i + 1));   // (it may have moved)
+                if (!member) row.SetText(0, "> " + number);
+                _addButton.Text = Lang.F("window.save_step", "Save step {number}", ("number", number));   // (it may have moved)
             }
         }
         // The selection follows its steps (by the step, not the row number).
         keep.RemoveAll(st => !Queue.Steps.Contains(st));
         if (focused != null && keep.Remove(focused)) keep.Insert(0, focused);
         if (keep.Count > 0) RestoreSelection(keep);
+        else if (keepInner is { } inner && Queue.Steps.Contains(inner.Loop)) SelectInner(inner.Loop, inner.Steps, open: false);
         else PaintLaneButton();
         Callable.From(PlaceDividers).CallDeferred();   // (a scroll bar that came or went moves the column borders)
 
@@ -3849,7 +4087,8 @@ public sealed partial class QueueWindow
         _run.AddThemeStyleboxOverride("normal", runGreen ? Style.Box(Style.GoodDim, 5, Style.Good, 1, 12, 5) : Style.Box(Style.AccentDim, 5, Style.Accent, 1, 12, 5));
         _run.AddThemeStyleboxOverride("hover", runGreen ? Style.Box(new Color(0.16f, 0.38f, 0.23f), 5, Style.Good, 1, 12, 5) : Style.Box(Style.AccentDim, 5, Style.Accent, 2, 12, 5));
         _run.Disabled = !Queue.Running && Queue.Steps.Count == 0;
-        if (_editing != null && !Queue.Steps.Contains(_editing)) EndEdit();   // the step being edited is gone (removed, another queue)
+        if (_addInto != null && !Queue.Steps.Contains(_addInto)) EndEdit();   // the loop being added to is gone
+        if (_editing != null && !Queue.Steps.Contains(_editing) && !(_editingIn != null && Queue.Steps.Contains(_editingIn) && _editingIn.Inner?.Contains(_editing) == true)) EndEdit();   // the step being edited is gone (removed, another queue)
         _syncing = true;
         _repeat.ButtonPressed = Queue.Repeat;
         _syncing = false;

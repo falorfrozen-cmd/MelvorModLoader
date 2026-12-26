@@ -55,6 +55,8 @@ public static class Share
     /// <summary>Codes with a hunt step's own trap or bait: an older version refuses them instead of hunting with whatever
     /// trap and bait the Hunting page has set.</summary>
     public const string Prefix15 = "AQ15:";
+    /// <summary>Codes with a "Loop until" step: an older version refuses them instead of skipping the loop and its steps.</summary>
+    public const string Prefix17 = "AQ17:";
 
     static bool UsesNew(Step s) => s.Or != null || s.Until > Until.Spent || s.IsEquip || s.IsSwitch;
     static bool Uses018(Step s) => Techniques.Is(s.Subject) || s.Others.Any(g => Techniques.Is(g.Subject));
@@ -109,6 +111,10 @@ public static class Share
         public PackedGoal? C { get; set; }    // "only if" (0.19.0; missing: none)
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public List<PackedRule>? G { get; set; }   // "switch loadout for each monster" (0.23.0; missing: none)
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public List<PackedStep>? I { get; set; }   // a "Loop until" step's own steps (missing: not a loop)
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public bool? Y { get; set; }          // a loop's goal is looked at after each step (missing: as each round starts)
     }
 
     sealed class PackedRule
@@ -146,18 +152,24 @@ public static class Share
         {
             N = name, R = repeat, Z = stopAtEnd,
             W = stop == null ? null : new PackedGoal { U = (int)stop.Until, A = stop.Amount, J = stop.Subject, K = Named(stop.Until, stop.Subject, stop.SubjectName) },
-            S = steps.Select(s => new PackedStep { E = s.Entity, T = s.TargetId, X = s.Extra, N = s.Name, U = (int)s.Until, A = s.Amount, J = s.Subject, K = Named(s.Until, s.Subject, s.SubjectName), L = s.Lane > 1 ? Math.Min(s.Lane, Queue.MaxLanes) : 0, M = s.Mode, B = s.Bait,
-                O = s.Or == null ? null : new PackedGoal { U = (int)s.Or.Until, A = s.Or.Amount, J = s.Or.Subject, K = Named(s.Or.Until, s.Or.Subject, s.Or.SubjectName) },
-                P = s.Or == null || s.More is not { Count: > 0 } ? null : s.More.Select(g => new PackedGoal { U = (int)g.Until, A = g.Amount, J = g.Subject, K = Named(g.Until, g.Subject, g.SubjectName) }).ToList(),
-                C = s.If == null ? null : new PackedGoal { U = (int)s.If.Until, A = s.If.Amount, J = s.If.Subject, K = s.If.SubjectName, T = s.If.Than, TN = s.If.ThanName },
-                G = s.Loadouts is not { Count: > 0 } ? null : s.Loadouts.Select(r => new PackedRule { A = r.Against, N = r.AgainstName, M = r.Monster, L = r.Loadout, K = r.LoadoutName }).ToList() }).ToList(),
+            S = steps.Select(Pack).ToList(),
         };
         byte[] json = JsonSerializer.SerializeToUtf8Bytes(packed);
         using var buffer = new MemoryStream();
         using (var deflate = new DeflateStream(buffer, CompressionLevel.SmallestSize, leaveOpen: true)) deflate.Write(json, 0, json.Length);
-        string head = steps.Any(UsesHuntSetup) ? Prefix15 : steps.Any(UsesCurrency) || stop?.Until == Until.Currency ? Prefix14 : steps.Any(Uses023) ? Prefix12 : steps.Any(Uses022) ? Prefix11 : steps.Any(Uses021) ? Prefix10 : steps.Any(Uses020) ? Prefix9 : steps.Any(Uses019) ? Prefix8 : steps.Any(Uses018) || Techniques.Is(stop?.Subject) ? Prefix7 : steps.Any(Uses017) ? Prefix6 : steps.Any(Uses015) ? Prefix5 : stopAtEnd || steps.Any(Uses013) ? Prefix4 : stop != null ? Prefix3 : steps.Any(UsesNew) ? Prefix2 : Prefix;
+        string head = steps.Any(s => s.IsLoop) ? Prefix17 : Head(steps, stop, stopAtEnd);
         return head + Convert.ToBase64String(buffer.ToArray()).TrimEnd('=').Replace('+', '-').Replace('/', '_');
     }
+
+    static string Head(IEnumerable<Step> steps, Goal? stop, bool stopAtEnd) =>
+        steps.Any(UsesHuntSetup) ? Prefix15 : steps.Any(UsesCurrency) || stop?.Until == Until.Currency ? Prefix14 : steps.Any(Uses023) ? Prefix12 : steps.Any(Uses022) ? Prefix11 : steps.Any(Uses021) ? Prefix10 : steps.Any(Uses020) ? Prefix9 : steps.Any(Uses019) ? Prefix8 : steps.Any(Uses018) || Techniques.Is(stop?.Subject) ? Prefix7 : steps.Any(Uses017) ? Prefix6 : steps.Any(Uses015) ? Prefix5 : stopAtEnd || steps.Any(Uses013) ? Prefix4 : stop != null ? Prefix3 : steps.Any(UsesNew) ? Prefix2 : Prefix;
+
+    static PackedStep Pack(Step s) => new PackedStep { E = s.Entity, T = s.TargetId, X = s.Extra, N = s.Name, U = (int)s.Until, A = s.Amount, J = s.Subject, K = Named(s.Until, s.Subject, s.SubjectName), L = s.Lane > 1 ? Math.Min(s.Lane, Queue.MaxLanes) : 0, M = s.Mode, B = s.Bait,
+                O = s.Or == null ? null : new PackedGoal { U = (int)s.Or.Until, A = s.Or.Amount, J = s.Or.Subject, K = Named(s.Or.Until, s.Or.Subject, s.Or.SubjectName) },
+                P = s.Or == null || s.More is not { Count: > 0 } ? null : s.More.Select(g => new PackedGoal { U = (int)g.Until, A = g.Amount, J = g.Subject, K = Named(g.Until, g.Subject, g.SubjectName) }).ToList(),
+                C = s.If == null ? null : new PackedGoal { U = (int)s.If.Until, A = s.If.Amount, J = s.If.Subject, K = s.If.SubjectName, T = s.If.Than, TN = s.If.ThanName },
+                G = s.Loadouts is not { Count: > 0 } ? null : s.Loadouts.Select(r => new PackedRule { A = r.Against, N = r.AgainstName, M = r.Monster, L = r.Loadout, K = r.LoadoutName }).ToList() ,
+                I = s.IsLoop ? (s.Inner ?? new()).Select(Pack).ToList() : null, Y = s.IsLoop && s.CheckEach == true ? true : null };
 
     public static bool TryImport(string? code, out string name, out List<Step> steps, out bool repeat, out string problem) =>
         TryImport(code, out name, out steps, out repeat, out _, out _, out problem);
@@ -176,14 +188,14 @@ public static class Share
         code = new string((code ?? "").Where(c => !char.IsWhiteSpace(c)).ToArray());
         if (code.Length == 0) { problem = Lang.T("share.there_no_code_read_paste", "There is no code to read. Paste one into the box first."); return false; }
         if (code.Length > MaxCodeLength) { problem = Lang.T("share.text_too_long_share_code", "That text is too long to be a share code."); return false; }
-        string prefix = new[] { Prefix15, Prefix14, Prefix12, Prefix11, Prefix10, Prefix9, Prefix8, Prefix7, Prefix6, Prefix5, Prefix4, Prefix3, Prefix2 }.FirstOrDefault(p => code.StartsWith(p, StringComparison.Ordinal)) ?? Prefix;
+        string prefix = new[] { Prefix17, Prefix15, Prefix14, Prefix12, Prefix11, Prefix10, Prefix9, Prefix8, Prefix7, Prefix6, Prefix5, Prefix4, Prefix3, Prefix2 }.FirstOrDefault(p => code.StartsWith(p, StringComparison.Ordinal)) ?? Prefix;
         if (!code.StartsWith(prefix, StringComparison.Ordinal))
         {
-            // "AQ16:..." and later: made by a newer Action Queue than this one.
+            // "AQ18:..." and later (and AQ16): made by a newer Action Queue than this one.
             int colon = code.IndexOf(':');
             problem = colon > 2 && colon <= 6 && code.StartsWith("AQ", StringComparison.Ordinal) && code[2..colon].All(char.IsDigit)
                 ? Lang.T("share.code_was_made_by_newer", "That code was made by a newer version of Action Queue. Update the mod to read it.")
-                : Lang.T("share.not_a_share_code", "That is not an Action Queue share code (it must start with AQ1: to AQ15:).");
+                : Lang.T("share.not_a_share_code", "That is not an Action Queue share code (it must start with AQ1: to AQ17:).");
             return false;
         }
 
@@ -210,32 +222,18 @@ public static class Share
             return false;
         }
         if (packed?.S == null || packed.S.Count == 0) { problem = Lang.T("share.code_holds_no_steps", "That code holds no steps."); return false; }
-        if (packed.S.Count > MaxSteps) { problem = Lang.F("share.code_holds_more_than_steps", "That code holds more than {maxSteps} steps.", ("maxSteps", MaxSteps)); return false; }
+        if (packed.S.Count + packed.S.Sum(s => s?.I?.Count ?? 0) > MaxSteps) { problem = Lang.F("share.code_holds_more_than_steps", "That code holds more than {maxSteps} steps.", ("maxSteps", MaxSteps)); return false; }
 
         foreach (PackedStep s in packed.S)
         {
-            if (s == null || string.IsNullOrWhiteSpace(s.E) || string.IsNullOrWhiteSpace(s.T) || !Sensible(s.U, s.A)
-                || s.L < 0 || s.L > Queue.MaxLanes || s.O != null && (!Sensible(s.O.U, s.O.A) || s.O.U == (int)Until.Stops)
-                || s.P != null && (s.O == null || s.P.Count > Step.MostGoals - 2 || s.P.Any(g => g == null || !Sensible(g.U, g.A) || g.U == (int)Until.Stops))
-                || (s.O != null || s.P != null) && s.E is Step.SellEntity or Step.EquipEntity or Step.UnequipEntity or Step.SwitchEntity
-                || s.C != null && IfOf(s.C) == null
-                || s.B != null && s.E != Step.HuntingId   // (hunt steps only)
-                || s.G != null && (s.G.Count == 0 || s.G.Count > Queue.CombatStyles.Length + Queue.MostMonsterRules || s.E != "MelvorBase:Combat"   // (fight steps only)
-                    || Queue.CleanLoadouts(RulesOf(s.G)) is not { } clean || clean.Count != s.G.Count))
+            Step? step = Unpack(s, outer: true);
+            if (step == null)
             {
                 problem = Lang.T("share.code_holds_step_makes_no", "That code holds a step that makes no sense, so none of it was taken.");
                 steps.Clear();
                 return false;
             }
-            steps.Add(new Step
-            {
-                Entity = Clip(s.E), TargetId = Clip(s.T), Extra = Clip(s.X), Name = Clip(s.N),
-                Until = (Until)s.U, Amount = s.A, Subject = Clip(s.J), SubjectName = Clip(s.K), Lane = Math.Max(1, s.L), Mode = s.M == null ? null : Clip(s.M), Bait = s.B,
-                Or = s.O == null ? null : new Goal { Until = (Until)s.O.U, Amount = s.O.A, Subject = Clip(s.O.J), SubjectName = Clip(s.O.K) },
-                More = s.P is { Count: > 0 } ? s.P.Select(g => new Goal { Until = (Until)g.U, Amount = g.A, Subject = Clip(g.J), SubjectName = Clip(g.K) }).ToList() : null,
-                If = s.C == null ? null : IfOf(s.C),
-                Loadouts = s.G == null ? null : Queue.CleanLoadouts(RulesOf(s.G)),
-            });
+            steps.Add(step);
         }
         if (packed.W is { } w)
         {
@@ -252,6 +250,45 @@ public static class Share
         name = CleanName(packed.N);
         repeat = packed.R;
         return true;
+    }
+
+    /// <summary>A packed step as the queue gets it, null when it makes no sense (a loop only at the top, holding no loop).</summary>
+    static Step? Unpack(PackedStep s, bool outer)
+    {
+        if (s == null || string.IsNullOrWhiteSpace(s.E) || string.IsNullOrWhiteSpace(s.T) || !Sensible(s.U, s.A)
+            || s.L < 0 || s.L > Queue.MaxLanes || s.O != null && (!Sensible(s.O.U, s.O.A) || s.O.U == (int)Until.Stops)
+            || s.P != null && (s.O == null || s.P.Count > Step.MostGoals - 2 || s.P.Any(g => g == null || !Sensible(g.U, g.A) || g.U == (int)Until.Stops))
+            || (s.O != null || s.P != null) && s.E is Step.SellEntity or Step.EquipEntity or Step.UnequipEntity or Step.SwitchEntity
+            || s.C != null && IfOf(s.C) == null
+            || s.B != null && s.E != Step.HuntingId   // (hunt steps only)
+            || s.G != null && (s.G.Count == 0 || s.G.Count > Queue.CombatStyles.Length + Queue.MostMonsterRules || s.E != "MelvorBase:Combat"   // (fight steps only)
+                || Queue.CleanLoadouts(RulesOf(s.G)) is not { } clean || clean.Count != s.G.Count)
+            || s.I != null && (!outer || s.E != Step.LoopEntity)   // (a loop with no steps is kept: it is skipped when it runs)
+            || s.E == Step.LoopEntity && (s.I == null || !outer)
+            || s.Y != null && s.E != Step.LoopEntity
+            || s.E == Step.LoopEntity && (!Step.LoopKind((Until)s.U) || s.O != null && !Step.LoopKind((Until)s.O.U) || s.P != null && s.P.Any(g => !Step.LoopKind((Until)g.U))))   // (goals the window offers a loop)
+            return null;
+        var step = new Step
+        {
+            Entity = Clip(s.E), TargetId = Clip(s.T), Extra = Clip(s.X), Name = Clip(s.N),
+            Until = (Until)s.U, Amount = s.A, Subject = Clip(s.J), SubjectName = Clip(s.K), Lane = Math.Max(1, s.L), Mode = s.M == null ? null : Clip(s.M), Bait = s.B,
+            Or = s.O == null ? null : new Goal { Until = (Until)s.O.U, Amount = s.O.A, Subject = Clip(s.O.J), SubjectName = Clip(s.O.K) },
+            More = s.P is { Count: > 0 } ? s.P.Select(g => new Goal { Until = (Until)g.U, Amount = g.A, Subject = Clip(g.J), SubjectName = Clip(g.K) }).ToList() : null,
+            If = s.C == null ? null : IfOf(s.C),
+            Loadouts = s.G == null ? null : Queue.CleanLoadouts(RulesOf(s.G)),
+        };
+        if (s.I != null)
+        {
+            step.CheckEach = s.Y == true ? true : null;
+            step.Inner = new List<Step>();
+            foreach (PackedStep i in s.I)
+            {
+                if (Unpack(i, outer: false) is not { } inner) return null;
+                inner.Lane = 1;   // (it runs in its loop's lane)
+                step.Inner.Add(inner);
+            }
+        }
+        return step;
     }
 
     /// <summary>A packed "only if" as the step gets it: clipped first, then checked, so what is checked is what is kept

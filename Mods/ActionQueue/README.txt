@@ -95,6 +95,7 @@ columns' widths; a double-click on one puts the normal widths back. All of it is
   A step can also sell, equip, take something off, or go on with a saved queue: choose
   "Sell from the bank", "Equip", "Unequip" or "Go to a saved queue" at the end of the skill
   list (see SELLING, EQUIP, UNEQUIP and GO TO A SAVED QUEUE).
+  Steps in the list can be grouped into one "Loop until" step (see LOOP UNTIL).
 While the queue runs, one line at the top of the screen shows the current step.
 The list's Time column shows how long a running step has been at it, and how long a finished
 one took. Only the time a step really runs counts, not the time it waits for materials or a
@@ -412,6 +413,53 @@ Example: Equip: Cooking potion -> Cooking: Shrimp for 30 minutes -> Unequip: Coo
 What is left of the potion goes back to the bank instead of being used by the next cooking.
 
 
+LOOP UNTIL
+----------
+A few steps of the list can run again and again as a block, without saving them as a queue
+of their own:
+  - Select them in the list (Ctrl+click or Shift+click), right-click and choose "Loop selected
+    until..." (or choose "Loop until (the selected steps)" at the end of the skill list).
+    Choose the goal and press Add: the steps become one step in the place of the first one.
+  - Goals: "until it stops by itself" runs the block until a round has nothing left to do
+    (none of its steps could do any real work); "this many times" (1 runs it once), "for this many
+    minutes", "until I own N", "until only N are left", "until a skill reaches a level",
+    "until I have this much currency" or "until a mastery task is complete" run it again until
+    one of them is reached. "Or" goals and "only if" work as on any step.
+  - The goal is looked at as each round starts (the block always finishes a round). Tick
+    "check after each step" to look at it each time one of the loop's steps is over too: once
+    it is reached, the rest of that round is left out and the queue goes on after the loop.
+    "This many times" always counts whole rounds.
+  - A round that does no real work (nothing, or only Equip and Unequip steps) ends the loop,
+    so it never goes round for nothing.
+  - The game's own Stop button on one of its steps leaves that step out of the round. When
+    that was all the queue did, the queue ends, also with "Repeat the queue" on.
+  - A loop whose goal is about something your game does not have is skipped.
+  - Copy, Paste and Duplicate work on a loop's steps too: what is put after one of them goes into
+    that loop. Its steps can also be dragged into another loop, except one at work right now.
+  - One level only: a loop cannot hold another loop.
+  - It runs in place: when its turn comes, its steps appear under it in the list (no step
+    number) and run like any other step, highlighted while they work; the steps after the
+    loop wait until it is over. The whole queue can still be changed meanwhile. Changes to the
+    loop's steps (edited, moved, removed, or steps dragged in among them) stay with the loop.
+  - The loop runs in its own lane like any other step.
+  - The arrow in front of a loop shows or hides its steps under it (they have no number: they
+    are the loop's, not the queue's). Select them to Edit, Move up / down or Remove them, or
+    (while the loop is not running) right-click for "Take out of the loop". Drag them to
+    reorder them within the loop, or out of it into the list; drag steps of the list between a
+    loop's steps to put them in it.
+  - To add to a loop: right-click it and choose "Add new steps to this loop..." (or, on one of
+    its steps, "Add new steps after this one..."). The form then adds to the loop until you
+    press Done. Steps already in the list go in with right-click, "Move into a loop". All of
+    this also works while the loop runs.
+  - The game's Stop button on one of a running loop's steps skips it for that round only (the
+    step stays in the loop); when the round did nothing else, the loop ends.
+  - Edit on the loop itself changes its goal. Right-click and "Ungroup loop" puts all its
+    steps back in the list.
+  - The queue's own stop is looked at while the loop runs; a stop "when a round is over" waits
+    for the end of the queue's own round.
+  - Share codes with a loop start with AQ17: and hold the loop's steps.
+
+
 GO TO A SAVED QUEUE
 -------------------
 Choose "Go to a saved queue" at the end of the skill list and pick one of your saved
@@ -622,7 +670,7 @@ Press "Saved queues" at the top of the window.
     goal, AQ7:...; with a step's "only if", AQ8:...; with "below", "fewer than" or two items
     compared in it, AQ9:...; with a bait for Fishing, AQ10:...; with an Unequip step,
     AQ11:...; with a loadout for each monster, AQ12:...; with a currency as a goal, an "only
-    if" or the stop, AQ14:...; with a hunt's own trap or bait, AQ15:...). Paste it in a
+    if" or the stop, AQ14:...; with a hunt's own trap or bait, AQ15:...; with a "Loop until" step, AQ17:...). Paste it in a
     chat. A
     version older than 0.10 cannot read an AQ2 code, one older than 0.12 an AQ3 code, one
     older than 0.13 an AQ4 code, one older than 0.15 an AQ5 code, one older than 0.17 an AQ6
