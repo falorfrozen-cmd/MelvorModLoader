@@ -232,7 +232,7 @@ public static class AutoSell
         var sell = new List<(Item Item, string Name, string Reason)>();
         foreach (IReadonlyItemStack s in bank.Inventory.Stacks.ToList())
         {
-            if (s.Quantity <= 0 || s.IsLocked || s.IsPlaceholder || !ids.Contains(s.Item.LocalId)) continue;
+            if (s.Quantity <= 0 || s.IsLocked || !ids.Contains(s.Item.LocalId)) continue;
             var e = new Entry { Item = s.Item, Tab = 0, Order = 0, Quantity = s.Quantity };
             Gear.Describe(e);
             string why = Reason(e);

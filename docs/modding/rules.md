@@ -52,7 +52,9 @@ requirements** (check `Requirements.AreMet` yourself) and **selecting what alrea
 ## Respect the player's marks
 
 - A **locked** bank stack (`stack.IsLocked`) means "never sell this". Automatic selling must skip it.
-- **Placeholders** (`stack.IsPlaceholder`) are empty stacks the player keeps on purpose. Leave them.
+- A **placeholder** (`stack.IsPlaceholder`) means "keep this slot when the stack reaches 0". It stays true while the
+  stack holds items, so never use it to tell whether a stack is empty: check `stack.Quantity > 0`. Sell such a stack
+  like any other; the game leaves the empty slot in place. Do not remove the mark or the empty slot.
 - Ask before you destroy anything: a second click, or a setting the player switched on.
 
 ## Release what you create

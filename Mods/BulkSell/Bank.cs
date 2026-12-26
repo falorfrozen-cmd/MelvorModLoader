@@ -49,7 +49,7 @@ public static class Bank
         finally { stats.Destroy(); }
     }
 
-    /// <summary>Every stack that may be sold: not locked, not an empty placeholder.</summary>
+    /// <summary>Every stack that may be sold: not locked, not empty. (IsPlaceholder is no sign of an empty stack: it only keeps the slot when the stack reaches 0.)</summary>
     public static List<Entry> Sellable(BankEntity bank)
     {
         var list = new List<Entry>();
@@ -58,7 +58,7 @@ public static class Bank
             foreach (IReadonlyItemStack stack in bank.Inventory.InventoryTabs[tab].Stacks)
             {
                 order++;
-                if (stack.IsLocked || stack.IsPlaceholder || stack.Quantity <= 0) continue;
+                if (stack.IsLocked || stack.Quantity <= 0) continue;
                 var entry = new Entry { Item = stack.Item, Tab = tab, Order = order, Quantity = stack.Quantity, Price = Price(bank, stack.Item) };
                 Gear.Describe(entry);
                 list.Add(entry);
@@ -66,7 +66,7 @@ public static class Bank
         return list;
     }
 
-    public static int LockedCount(BankEntity bank) => bank.Inventory.Stacks.Count(s => s.IsLocked && !s.IsPlaceholder);
+    public static int LockedCount(BankEntity bank) => bank.Inventory.Stacks.Count(s => s.IsLocked && s.Quantity > 0);
 
     /// <summary>
     /// Sells up to (owned - keep) of each item. Locked stacks are skipped even if they are on the list.
@@ -85,7 +85,7 @@ public static class Bank
 
         // Decide first, sell afterwards: selling changes the list of stacks.
         List<(Item Item, int Amount)> plan = bank.Inventory.Stacks
-            .Where(s => wanted.Contains(s.Item) && !s.IsLocked && !s.IsPlaceholder && s.Quantity > keep)
+            .Where(s => wanted.Contains(s.Item) && !s.IsLocked && s.Quantity > keep)
             .Select(s => (s.Item, s.Quantity - keep)).ToList();
 
         bank.ItemSales.ItemSold += OnSold;
@@ -105,7 +105,7 @@ public static class Bank
     // ---------------------------------------------------------------- bury everything, open everything
 
     static IEnumerable<IReadonlyItemStack> Free(BankEntity bank) =>
-        bank.Inventory.Stacks.Where(s => !s.IsLocked && !s.IsPlaceholder && s.Quantity > 0);
+        bank.Inventory.Stacks.Where(s => !s.IsLocked && s.Quantity > 0);
 
     /// <summary>Everything in the bank that can be buried (locked stacks excluded), and what burying it all pays.</summary>
     public static (List<Item> Items, long Count, Dictionary<Currency, long> Reward) Buriable(BankEntity bank)
@@ -275,7 +275,7 @@ public static class Junk
         if (s_ids.Count == 0) return (items, count, worth);
         foreach (IReadonlyItemStack s in bank.Inventory.Stacks)
         {
-            if (!s_ids.Contains(s.Item.Id) || s.IsLocked || s.IsPlaceholder || s.Quantity <= 0) continue;
+            if (!s_ids.Contains(s.Item.Id) || s.IsLocked || s.Quantity <= 0) continue;
             items.Add(s.Item);
             count += s.Quantity;
             Currency c = s.Item.SellsFor.Currency;

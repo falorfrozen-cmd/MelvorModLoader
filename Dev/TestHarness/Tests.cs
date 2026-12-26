@@ -4003,7 +4003,7 @@ static class Tests
         bulk.ToggleWindow();
         yield return 5;
         BulkSell.Window win = bulk.Window!;
-        int sellableStacks = s_bank.Inventory.Stacks.Count(s => !s.IsLocked && !s.IsPlaceholder && s.Quantity > 0);
+        int sellableStacks = s_bank.Inventory.Stacks.Count(s => !s.IsLocked && s.Quantity > 0);
         Check("toplu satis penceresi", win.Visible && win.Shown.Count == sellableStacks && win.Shown.Count > 3, $"{win.Shown.Count} satilabilir yigin listelendi (bankada {s_bank.Inventory.Stacks.Count})");
         Rect2 winRect = win.Panel.GetGlobalRect();
         Vector2 winScreen = ctx.Tree.Root.GetVisibleRect().Size;

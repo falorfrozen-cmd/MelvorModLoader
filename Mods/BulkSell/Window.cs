@@ -301,7 +301,7 @@ public sealed partial class Window
     {
         if (!Visible || _bank == null || _armed) return;
         if (_autoPage.Visible) { if (!_nowArmed) PaintAuto(); return; }
-        Dictionary<Item, int> now = _bank.Inventory.Stacks.Where(s => !s.IsLocked && !s.IsPlaceholder && s.Quantity > 0)
+        Dictionary<Item, int> now = _bank.Inventory.Stacks.Where(s => !s.IsLocked && s.Quantity > 0)
             .GroupBy(s => s.Item).ToDictionary(g => g.Key, g => g.Sum(s => s.Quantity));
         if (now.Count != _entries.Count || _entries.Any(e => !now.ContainsKey(e.Item))) { Reload(); return; }
         bool changed = false;

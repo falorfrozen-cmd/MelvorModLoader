@@ -124,7 +124,7 @@ The same works for `Enemy` (192), `CombatArea` (64), `Currency` (3: `GoldPieces`
 | `Inventory.GetQuantity(item)` | How many the bank holds. |
 | `Inventory.AddQuantity(item, n)` | Adds; returns how many fitted (a full bank takes fewer). |
 | `Inventory.RemoveQuantity(item, n)` | Removes; returns how many were taken. |
-| `Inventory.Stacks` | Every stack: `.Item`, `.Quantity`, `.IsLocked` (the player's "never sell"), `.IsPlaceholder`. |
+| `Inventory.Stacks` | Every stack: `.Item`, `.Quantity`, `.IsLocked` (the player's "never sell"), `.IsPlaceholder` (keep the slot at 0; also true while the stack holds items, so check `.Quantity > 0` for empty). |
 | `Inventory.MaxStacks`, `Inventory.InventoryTabs` | Bank size, the tabs. |
 | `Inventory.ItemQuantityChanged` | Event for every change (`.Item`, `.OldValue`, `.NewValue`, `.QuantityChange`). |
 | `Wallet.GetQuantity(currency)`, `Wallet.AddQuantity(currency, n)`, `Wallet.AddGoldPieces(n)` | Currencies. |
