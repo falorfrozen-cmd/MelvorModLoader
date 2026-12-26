@@ -22,8 +22,9 @@ the screen, and hides it when you press **F10**:
 
 ## 1. Check your tools
 
-You need the game with [Melvor Mod Loader installed](../players/install) (the green line appears when the game
-starts) and the **.NET 10 SDK**. Open a terminal (PowerShell or Command Prompt) and type:
+You need the game with Melvor Mod Loader installed ([installation guide](../players/install))
+(the green line appears when the game starts) and the **.NET 10 SDK**. Open a terminal (PowerShell or Command
+Prompt on Windows, Terminal on macOS) and type:
 
 ```
 dotnet --version
@@ -35,8 +36,12 @@ open a new terminal.
 
 ## 2. Make a folder and a project file
 
-Make a folder for your mod anywhere outside the game, for example `Documents\MelvorMods\HelloMelvor`. In it,
-create a file named **`HelloMelvor.csproj`** with exactly this content:
+Make a folder for your mod anywhere outside the game, for example:
+
+- Windows: `Documents\MelvorMods\HelloMelvor`
+- macOS: `Documents/MelvorMods/HelloMelvor`
+
+In it, create a file named **`HelloMelvor.csproj`** with this content:
 
 ```xml
 <Project Sdk="Microsoft.NET.Sdk">
@@ -48,12 +53,26 @@ create a file named **`HelloMelvor.csproj`** with exactly this content:
     <DebugType>none</DebugType>
     <GenerateDependencyFile>false</GenerateDependencyFile>
 
-    <!-- Where the game is installed (Linux, then Windows). Change this if your Steam library is somewhere else. -->
+    <!-- Where the game is installed (Linux, macOS, then Windows). Change this if your Steam library is somewhere else. -->
     <GameDir Condition="'$(GameDir)' == '' and $([MSBuild]::IsOSPlatform('Linux'))">$(HOME)/.local/share/Steam/steamapps/common/Melvor Idle 2</GameDir>
+    <GameDir Condition="'$(GameDir)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">$(HOME)/Library/Application Support/Steam/steamapps/common/Melvor Idle 2</GameDir>
     <GameDir Condition="'$(GameDir)' == ''">C:\Program Files (x86)\Steam\steamapps\common\Melvor Idle 2</GameDir>
     <!-- The game's folders end in _windows_x86_64 on Windows and _linuxbsd_x86_64 on Linux. -->
     <GamePlatform Condition="'$(GamePlatform)' == '' and $([MSBuild]::IsOSPlatform('Linux'))">linuxbsd</GamePlatform>
+    <GamePlatform Condition="'$(GamePlatform)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">macos</GamePlatform>
     <GamePlatform Condition="'$(GamePlatform)' == ''">windows</GamePlatform>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(GamePlatform)' == 'macos'">
+    <!-- The game DLLs are inside the app. The loader is beside it. -->
+    <GameApp Condition="'$(GameApp)' == ''">$(GameDir)/Melvor2.app</GameApp>
+    <MacArch Condition="'$(MacArch)' == '' and '$([System.Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture)' == 'Arm64'">arm64</MacArch>
+    <MacArch Condition="'$(MacArch)' == ''">x86_64</MacArch>
+    <GameData Condition="'$(GameData)' == ''">$(GameApp)/Contents/Resources/data_GamesByMalcs.Melvor2_macos_$(MacArch)</GameData>
+    <LoaderDir Condition="'$(LoaderDir)' == ''">$(GameDir)/data_MelvorModLoader_macos_arm64_x86_64</LoaderDir>
+  </PropertyGroup>
+  <PropertyGroup>
+    <GameData Condition="'$(GameData)' == ''">$(GameDir)/data_GamesByMalcs.Melvor2_$(GamePlatform)_x86_64</GameData>
+    <LoaderDir Condition="'$(LoaderDir)' == ''">$(GameDir)/data_MelvorModLoader_$(GamePlatform)_x86_64</LoaderDir>
 
     <!-- Build straight into the game: mods\HelloMelvor\HelloMelvor.dll -->
     <OutputPath>$(GameDir)\mods\$(AssemblyName)\</OutputPath>
@@ -63,15 +82,15 @@ create a file named **`HelloMelvor.csproj`** with exactly this content:
   <ItemGroup>
     <!-- Compile against the loader, Godot and the game. Private=false: the game already has them. -->
     <Reference Include="MelvorModLoader">
-      <HintPath>$(GameDir)\data_MelvorModLoader_$(GamePlatform)_x86_64\MelvorModLoader.dll</HintPath>
+      <HintPath>$(LoaderDir)\MelvorModLoader.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="GodotSharp">
-      <HintPath>$(GameDir)\data_GamesByMalcs.Melvor2_$(GamePlatform)_x86_64\GodotSharp.dll</HintPath>
+      <HintPath>$(GameData)\GodotSharp.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="GamesByMalcs.Melvor2">
-      <HintPath>$(GameDir)\data_GamesByMalcs.Melvor2_$(GamePlatform)_x86_64\GamesByMalcs.Melvor2.dll</HintPath>
+      <HintPath>$(GameData)\GamesByMalcs.Melvor2.dll</HintPath>
       <Private>false</Private>
     </Reference>
   </ItemGroup>
@@ -86,6 +105,8 @@ What it does, in plain words:
 - **`GamePlatform`**: the game's folder names end in `_windows_x86_64` on Windows and `_linuxbsd_x86_64` on
   Linux; this picks the right one. The mod you build works on both. If you run the Windows version of the game
   on Linux through Proton, build with `dotnet build -c Release -p:GamePlatform=windows`.
+- **`MacArch`**: on macOS, this picks the game's `arm64` or `x86_64` folder to match the .NET SDK.
+- **`GameData` and `LoaderDir`**: where the game and loader DLL references are found.
 - **`OutputPath`**: the build lands straight in the game's `mods` folder, so there is nothing to copy.
 - **The three references** let your code use the loader (`MelvorModLoader.dll`), the Godot engine
   (`GodotSharp.dll`) and the game itself (`GamesByMalcs.Melvor2.dll`). `Private=false` means "compile against
@@ -115,15 +136,21 @@ one of it and calls **`OnLoad`** once, when the game starts. `ctx` is your mod's
 
 ## 4. Build it
 
-Open a terminal **in your mod's folder** (in Windows 11: right-click the folder's empty space in Explorer,
-then **Open in Terminal**) and build:
+Open a terminal **in your mod's folder**.
+
+- Windows 11: right-click the folder's empty space in Explorer, then **Open in Terminal**.
+- macOS: right-click the mod folder in Finder, then choose **Services → New Terminal at Folder**.
+
+Then build:
 
 ```
 dotnet build -c Release
 ```
 
-The last lines should say the build succeeded with 0 errors. Your mod is now in the game folder as
-`mods\HelloMelvor\HelloMelvor.dll`.
+The last lines should say the build succeeded with 0 errors. Your mod is now in the game folder, for example:
+
+- Windows: `mods\HelloMelvor\HelloMelvor.dll`
+- macOS: `mods/HelloMelvor/HelloMelvor.dll`
 
 ## 5. See it run
 
