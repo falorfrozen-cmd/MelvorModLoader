@@ -36,6 +36,10 @@ public sealed record Target(string Id, string Name, string Extra = "")
     public string? Trap { get; init; }
     /// <summary>A hunt's bait: null as the game has it set, true to use the animal's bait, false not to.</summary>
     public bool? Bait { get; init; }
+    /// <summary>A fishing spot's priority fish: null as the game has it set, "" for none, else the fish's item id.</summary>
+    public string? Priority { get; init; }
+    /// <summary>The bait to fish with: null for the one in the bait box, "" for none, else the bait's item id.</summary>
+    public string? FishBait { get; init; }
 }
 
 /// <summary>
@@ -450,6 +454,7 @@ public static class Targets
         FiremakingActionComponent c => Batches(game, c, target.Id),
         HerbloreActionComponent c => Batches(game, c, target.Id),
         HuntingActionComponent c => TrapBatches(c, target),
+        FishingActionComponent c when FishBaitOf(c, target) is { } bait => BaitBox(c)!.Inventory.GetQuantity(bait),
         _ => long.MaxValue,
     };
 
@@ -496,11 +501,12 @@ public static class Targets
     }
 
     /// <summary>The id of the other way of making that is switched on for a recipe ("" for the normal way).
-    /// For a hunt: the trap chosen for the animal, "" when it is hunted without one.</summary>
+    /// For a hunt: the trap chosen for the animal, "" when it is hunted without one. For a fishing spot: its priority fish, "" for none.</summary>
     public static string ModeOf(ActionComponent action, string recipeId) => action switch
     {
         ArtisanActionComponent c => c.ActiveRecipes.FirstOrDefault(r => r.Key.Id == recipeId).Value?.CurrentRewardMode?.Id ?? "",
         HuntingActionComponent h => Animal(h, recipeId) is { } animal ? animal.TraplessEnabled ? "" : animal.SelectedTrap?.Id ?? NoTrapChosen : "",
+        FishingActionComponent c => Spot(c, recipeId)?.PriorityProduct?.Id ?? "",
         _ => "",
     };
 
@@ -528,6 +534,7 @@ public static class Targets
         FiremakingActionComponent c => Ingredients(c, target.Id),
         HerbloreActionComponent c => Ingredients(c, target.Id),
         HuntingActionComponent c => TrapIds(c, target),
+        FishingActionComponent c when FishBaitOf(c, target) is { } bait => new HashSet<string> { bait.Id },
         _ => new HashSet<string>(),
     };
 
@@ -735,7 +742,8 @@ public static class Targets
             case FishingActionComponent c:
             {
                 FishingRecipe? r = c.Locations.Values.SelectMany(l => l.Recipes).FirstOrDefault(x => x.Recipe.Id == target.Id)?.Recipe;
-                return r != null && Gates(out problem, new[] { r.Requirements, r.Location?.Requirements }, new[] { r.DisplayRequirements, r.Location?.DisplayRequirements });
+                return r != null && Gates(out problem, new[] { r.Requirements, r.Location?.Requirements }, new[] { r.DisplayRequirements, r.Location?.DisplayRequirements })
+                    && FishSetupAllowed(c, target, materials, out problem);
             }
             case ArtisanActionComponent c: return RecipeAllowed(c, target.Id, null, out problem);
             case CookingActionComponent c: return RecipeAllowed(c, target.Id, null, out problem);
@@ -853,6 +861,7 @@ public static class Targets
             {
                 ActiveFishingRecipe recipe = c.Locations.Values.SelectMany(l => l.Recipes).First(r => r.Recipe.Id == target.Id);
                 c.SetCurrentLocation(recipe.ActiveLocation);
+                SetFishing(c, target);   // (after the checks: a step that is not started leaves the Fishing page as it was)
                 c.SelectRecipe(recipe);
                 break;
             }
@@ -986,11 +995,16 @@ public static class Targets
 
     /// <summary>
     /// What a hunt step has run out of: its own trap, or its bait (the game would swap to another trap, or hunt on
-    /// without bait). Null while it has both; <paramref name="missing"/> is the item's id.
+    /// without bait); for a fishing step the bait it picked. Null while it has both; <paramref name="missing"/> is the item's id.
     /// </summary>
     public static string? HuntRunOut(ActionComponent action, Target target, out string missing)
     {
         missing = "";
+        if (action is FishingActionComponent f && FishBaitOf(f, target) is { } fishBait && BaitBox(f)!.Inventory.GetQuantity(fishBait) <= 0)
+        {
+            missing = fishBait.Id;
+            return Targets.W("targets.out_of_bait", "out of {bait} (its bait)", ("bait", fishBait.DisplayName.GetPluralText(2)));
+        }
         if (action is not HuntingActionComponent h || Animal(h, target.Id) is not { } animal) return null;
         if (target.Trap is { Length: > 0 } && TrapItem(animal, target.Trap) is { } trap && h.Inventory.GetQuantity(trap) <= 0)
         {
@@ -1026,6 +1040,73 @@ public static class Targets
         if (target.Trap is { Length: > 0 } && (animal.TraplessEnabled || animal.SelectedTrap?.Id != target.Trap)
             && TrapItem(animal, target.Trap) is { } trap && h.Inventory.GetQuantity(trap) > 0) return true;
         return target.Bait is { } bait && BaitOf(animal) is { } item && animal.UseBait != bait && (!bait || h.Inventory.GetQuantity(item) > 0);
+    }
+
+    // ---------------------------------------------------------------- a fishing step's own priority fish and bait
+
+    static ActiveFishingRecipe? Spot(FishingActionComponent fishing, string id) =>
+        fishing.Locations.Values.SelectMany(l => l.Recipes).FirstOrDefault(r => r.Recipe.Id == id);
+
+    static FishingBaitComponent? BaitBox(FishingActionComponent fishing) =>
+        fishing.Entity.Components.Values.OfType<FishingBaitComponent>().FirstOrDefault();
+
+    /// <summary>The bait a fishing step picked, null when it picked none (or the game has no such bait).</summary>
+    static Item? FishBaitOf(FishingActionComponent fishing, Target target) =>
+        target.FishBait is { Length: > 0 } id ? BaitBox(fishing)?.BaitItems.FirstOrDefault(i => i.Id == id) : null;
+
+    /// <summary>The fish a spot can give priority to, as (id, name), and why the game does not allow it yet ("" when it does:
+    /// the Mastery Guild's Skilled Angler rank). No fish for anything that is not a fishing spot.</summary>
+    public static (List<(string Id, string Name)> Fish, string Locked) PriorityChoices(ActionComponent action, string id)
+    {
+        if (action is not FishingActionComponent f || Spot(f, id) is not { } spot) return (new(), "");
+        return (spot.Recipe.RandomProducts.Items.Select(p => (p.Item.Id, p.Item.DisplayName.GetPluralText(1))).ToList(),
+            spot.Location.PriorityRequirements.AreMet ? "" : Missing(spot.Location.PriorityRequirements));
+    }
+
+    /// <summary>Every bait the skill's bait box takes, as (id, name); empty for a skill without one.</summary>
+    public static List<(string Id, string Name)> BaitChoices(ActionComponent action) =>
+        action is FishingActionComponent f && BaitBox(f) is { } box ? box.BaitItems.Select(i => (i.Id, i.DisplayName.GetPluralText(1))).ToList() : new();
+
+    /// <summary>Whether the bait box holds what a fishing step picked (true when it left the bait as set, or for any other skill).</summary>
+    public static bool FishBaitIsSet(ActionComponent action, Target target) =>
+        target.FishBait == null || action is not FishingActionComponent f || (BaitBox(f)?.SelectedBait?.Id ?? "") == target.FishBait;
+
+    static bool FishSetupAllowed(FishingActionComponent fishing, Target target, bool materials, out string problem)
+    {
+        problem = "";
+        if (target.Priority is { Length: > 0 } fish)
+        {
+            var (choices, locked) = PriorityChoices(fishing, target.Id);
+            if (choices.All(c => c.Id != fish)) problem = Targets.W("targets.priority_not_caught_there", "its priority fish is not caught there");
+            else if (locked != "") problem = Targets.W("targets.priority_locked", "a priority fish is not unlocked there yet ({why})", ("why", locked));
+        }
+        if (problem == "" && target.FishBait is { Length: > 0 })
+        {
+            if (FishBaitOf(fishing, target) is not { } bait) problem = Targets.W("targets.fishing_bait_not_game", "its bait is not in the game");
+            else if (materials && BaitBox(fishing)!.Inventory.GetQuantity(bait) <= 0)
+                problem = Targets.W("targets.no_bait_left_bank", "no {bait} in the bank (its bait)", ("bait", bait.DisplayName.GetPluralText(2)));
+        }
+        return problem == "";
+    }
+
+    /// <summary>Sets the step's own priority fish and bait as the boxes on the Fishing page do; what it left as set stays.</summary>
+    static void SetFishing(FishingActionComponent fishing, Target target)
+    {
+        if (target.Priority is { } fish && Spot(fishing, target.Id) is { } spot)
+            spot.SetPriorityProduct(fish == "" ? null : spot.Recipe.RandomProducts.Items.FirstOrDefault(p => p.Item.Id == fish)?.Item);
+        if (target.FishBait is { } bait && BaitBox(fishing) is { } box && (bait == "" || FishBaitOf(fishing, target) != null))
+            box.SelectBait(FishBaitOf(fishing, target));
+    }
+
+    /// <summary>
+    /// A character already fishing at the step's spot, with another priority fish or bait: both can change while it fishes,
+    /// so they are set and it fishes on. (Selecting the spot again would stop it.) False for anything else.
+    /// </summary>
+    public static bool SetWhileFishing(ActionComponent action, Target target)
+    {
+        if (action is not FishingActionComponent f || !IsDoing(action, target) || !Allowed(action, target, out _)) return false;
+        SetFishing(f, target);
+        return true;
     }
 
     static Item? BaitOf(ActiveHuntingAnimal animal) => animal.BaitBonuses != null ? animal.Animal.PreferredBait : null;
