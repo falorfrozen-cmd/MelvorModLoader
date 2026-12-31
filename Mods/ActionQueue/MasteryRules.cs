@@ -6,6 +6,7 @@ using GamesByMalcs.Melvor2.Components.ArtisanAction;
 using GamesByMalcs.Melvor2.Components.Experience;
 using GamesByMalcs.Melvor2.Components.Statistics;
 using GamesByMalcs.Melvor2.Data;
+using GamesByMalcs.Melvor2.Data.Items;
 using GamesByMalcs.Melvor2.Entities;
 using GamesByMalcs.Melvor2.Entities.Agility;
 using GamesByMalcs.Melvor2.Entities.Agility.Statistics;
@@ -80,6 +81,15 @@ public static class MasteryRules
             _ => null,
         };
     }
+
+    /// <summary>The item the task asks for ("Gain 5 Cinders"), or null when it is about something else.</summary>
+    public static Item? Wanted(Mastery.Task task) => (task.Data.Goal, task.Data.ConditionGoal) switch
+    {
+        (GainItemGoal g, _) => g.Item,
+        (GainItemValueGoal g, _) => g.Item,
+        (_, ItemStatisticCondition c) => c.Item,
+        _ => null,
+    };
 
     /// <summary>True when the task counts with the animal's bait on.</summary>
     public static bool NeedsBait(Mastery.Task task) => task.Data.Goal is TrapAnimalGoal { UsingBait: true };

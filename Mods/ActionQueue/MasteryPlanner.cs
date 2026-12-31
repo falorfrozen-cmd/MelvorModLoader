@@ -40,8 +40,8 @@ public static class MasteryPlanner
                 continue;
             }
             book.Open.Add(task);
-            // the best first: unlocked, its materials can be had, the fewest materials, then the fastest
-            book.Ways[task.Id] = ways.OrderBy(w => w.At.Problem == "" ? 0 : 1)
+            // the best first: unlocked (else the one unlocked first), its materials can be had, the fewest materials, then the fastest
+            book.Ways[task.Id] = ways.OrderBy(w => w.At.Problem == "" ? 0 : 1).ThenBy(w => w.At.Problem == "" ? 0 : w.At.Level)
                 .ThenBy(w => w.At.Costs.All(c => Obtainable(c, makers, bank)) ? 0 : 1)
                 .ThenBy(w => w.At.Costs.Sum(c => c.Quantity) / (w.PerAction > 0 ? w.PerAction : 1))
                 .ThenBy(w => w.At.Seconds > 0 && w.PerAction > 0 ? w.At.Seconds / w.PerAction : double.MaxValue)

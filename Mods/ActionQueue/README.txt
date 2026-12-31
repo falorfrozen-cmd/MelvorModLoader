@@ -229,7 +229,8 @@ PLAN A MASTERY TASK
 Press "Plan a mastery" at the top of the window. It works like "Plan an item", but you say
 which mastery task you want done.
   1. Pick the task. The list holds the open tasks of every skill but combat, by skill and tier,
-     with how far each has come. Click it and type to search ("rune", "seed", "burn").
+     with how far each has come. In a tier, what you can do now comes first, then the rest by
+     the level it needs (dimmed). Click it and type to search ("rune", "seed", "burn").
   2. "made with" shows when more than one thing counts for the task ("Create 250 Rune Gear
      Armour": any rune armour). The first one is unlocked if any is, and needs the fewest
      materials. Things you have not unlocked yet are dimmed.

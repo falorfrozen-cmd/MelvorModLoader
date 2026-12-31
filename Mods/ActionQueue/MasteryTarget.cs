@@ -23,6 +23,8 @@ public sealed class MasteryTarget
     /// <summary>The chance that an action counts: a successful cook or theft, a fish caught, an animal trapped.</summary>
     public double Success = 1;
     public double Xp;
+    /// <summary>The level of its own skill it needs (0: none).</summary>
+    public int Level;
     /// <summary>Crafting steps one creation takes (Beastcrafting).</summary>
     public double Steps = 1;
     /// <summary>A tree's health: the damage it takes to fell it.</summary>

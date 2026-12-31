@@ -27,8 +27,8 @@ public sealed partial class QueueWindow
     readonly Button _masteryAdd = new() { Text = Lang.T("window.add_these_steps_queue", "Add these steps to the queue"), Disabled = true };
     readonly Label _masteryNote = Style.Label("", Style.Muted, 12);
     Tree _masteryTable = null!;
-    /// <summary>Each target's picture, by skill and target.</summary>
-    readonly Dictionary<(string Skill, string Target), Texture2D?> _masteryPictures = new();
+    /// <summary>Each target's entry in the target lists (picture, "Lv 25"), by skill and target.</summary>
+    readonly Dictionary<(string Skill, string Target), PickEntry<Target>> _masteryListed = new();
     /// <summary>The open tasks and their ways, read once each time the window opens.</summary>
     MasteryBook _masteryBook = new();
     MasteryPlan? _masteryPlan;
@@ -122,30 +122,42 @@ public sealed partial class QueueWindow
         foreach ((Mastery.Task t, string why) in _masteryBook.Skipped)
             if (why.StartsWith("nothing was found", StringComparison.Ordinal) && _masteryLogged.Add(t.Id))
                 Queue.Log($"Mastery planner: {t.Skill} task \"{t.Text}\": {why}");
-        ReadMasteryPictures(game);
-        _masteryPick.SetEntries(_masteryBook.Open.OrderBy(t => t.Skill, StringComparer.OrdinalIgnoreCase).ThenBy(t => t.TierOrder).Select(MasteryEntry).ToList());
+        ReadMasteryListed(game);
+        // in a tier: what can be done now first, then by the level it needs, as the game unlocks it (Oak before Magic)
+        _masteryPick.SetEntries(_masteryBook.Open.OrderBy(t => t.Skill, StringComparer.OrdinalIgnoreCase).ThenBy(t => t.TierOrder)
+            .ThenBy(t => _masteryBook.Ways[t.Id][0].At.Problem != "").ThenBy(t => _masteryBook.Ways[t.Id].Min(w => w.At.Level))
+            .Select(MasteryEntry).ToList());
     }
 
-    /// <summary>The pictures of every target, the same as in the target lists.</summary>
-    void ReadMasteryPictures(Game game)
+    /// <summary>The entries of every target in the target lists: this page shows the same pictures and "Lv 25".</summary>
+    void ReadMasteryListed(Game game)
     {
-        _masteryPictures.Clear();
+        _masteryListed.Clear();
         foreach ((GameEntity entity, ActionComponent action) in _skills)
             if (action is not CombatActionComponent)
                 foreach (PickEntry<Target> target in Catalog.For(game, entity, action))
-                    _masteryPictures[(entity.Id, target.Value.Id)] = target.Icon;
+                    _masteryListed[(entity.Id, target.Value.Id)] = target;
     }
 
-    Texture2D? MasteryPicture(MasteryTarget at) => _masteryPictures.GetValueOrDefault((at.Entity.Id, at.Target.Id));
+    Texture2D? MasteryPicture(MasteryTarget at) => MasteryListed(at)?.Icon;
 
-    /// <summary>A task in this page's list: by skill (with its picture) and tier, with the picture of what works on it best.</summary>
+    PickEntry<Target>? MasteryListed(MasteryTarget at) => _masteryListed.GetValueOrDefault((at.Entity.Id, at.Target.Id));
+
+    /// <summary>A task in this page's list: by skill (with its picture) and tier, with the picture of the item it asks for, else of what works on it best.</summary>
     PickEntry<string> MasteryEntry(Mastery.Task t)
     {
         string progress = Mastery.ProgressText(t);
+        MasteryTarget best = _masteryBook.Ways[t.Id][0].At;
+        bool locked = best.Problem != "";   // (the best way is locked: they all are)
         return new PickEntry<string>(t.Id, t.Text, t.Id, Group: t.Skill, Subgroup: t.Tier,
-            Icon: MasteryPicture(_masteryBook.Ways[t.Id][0].At), GroupIcon: IconOf(new Step { Entity = t.Entity }),
-            Hint: progress, Tooltip: $"{t.Skill}, {t.Tier}: {t.Text}  ({progress})", Keywords: $"{t.Skill} {t.Tier}");
+            Icon: MasteryRules.Wanted(t)?.Icon ?? MasteryPicture(best), GroupIcon: IconOf(new Step { Entity = t.Entity }),
+            Hint: locked ? MasteryLocked(best) : progress,
+            Tooltip: $"{t.Skill}, {t.Tier}: {t.Text}  ({progress})" + (locked ? $"\n{best.Problem}" : ""), Muted: locked, Keywords: $"{t.Skill} {t.Tier}");
     }
+
+    /// <summary>"Lv 25" as the target lists say it, or "locked".</summary>
+    string MasteryLocked(MasteryTarget at) =>
+        MasteryListed(at)?.Hint is { Length: > 0 } hint ? hint : Lang.T("window.target.locked", "locked");
 
     /// <summary>The "made with" list of a task: its best way first, chosen unless the player had chosen another one.</summary>
     void FillMasteryWays(Mastery.Task? task, List<MasteryWay> ways)
@@ -160,7 +172,7 @@ public sealed partial class QueueWindow
             bool locked = w.At.Problem != "";
             return new PickEntry<MasteryWay>(w.At.Target.Id, w.At.Target.Name, w,
                 Icon: MasteryPicture(w.At),
-                Hint: locked ? Lang.T("window.target.locked", "locked") : "",
+                Hint: locked ? MasteryLocked(w.At) : "",
                 Tooltip: locked ? $"{w.At.Problem}\n{uses}".Trim() : uses, Muted: locked);
         }).ToList();
         if (keep == null || !entries.Any(e => e.Key == keep)) keep = entries.FirstOrDefault()?.Key;

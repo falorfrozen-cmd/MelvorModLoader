@@ -6,6 +6,8 @@ using GamesByMalcs.Melvor2.Components.Actions;
 using GamesByMalcs.Melvor2.Components.ArtisanAction;
 using GamesByMalcs.Melvor2.Components.CategorizedCraftingAction;
 using GamesByMalcs.Melvor2.Components.CraftingAction;
+using GamesByMalcs.Melvor2.Components.Experience;
+using GamesByMalcs.Melvor2.Conditions;
 using GamesByMalcs.Melvor2.Data;
 using GamesByMalcs.Melvor2.Data.Recipes;
 using GamesByMalcs.Melvor2.Entities;
@@ -45,6 +47,7 @@ public static class MasteryTargetReader
                     if (hidden.Contains(t.Target.Id)) continue;
                     t.Entity = entity;
                     t.Action = action;
+                    t.Level = Level(t.Data, entity);
                     if (seconds.TryGetValue((action, t.Target.Id), out double known) && known > 0) t.Seconds = known;
                     t.Problem = Targets.Unlocked(action, t.Target, out string why) ? "" : why;
                     all.Add(t);
@@ -62,6 +65,12 @@ public static class MasteryTargetReader
 
     static double Number(object data, string property) =>
         data.GetType().GetProperty(property)?.GetValue(data) is IConvertible value ? Convert.ToDouble(value) : 0;
+
+    /// <summary>The level of the skill itself that a target asks for; 0 when it asks for none.</summary>
+    static int Level(object data, GameEntity skill) =>
+        data.GetType().GetProperty("Requirements")?.GetValue(data) is ConditionGroup needs
+            ? needs.Conditions.OfType<LevelCondition>().Where(l => l.Component?.Entity is not { } of || ReferenceEquals(of, skill))
+                .Select(l => (int)l.Level).DefaultIfEmpty(0).Max() : 0;
 
     /// <summary>A chance as 0..1 (some of the game's chances are written in percent).</summary>
     static double Chance(double value) => Math.Clamp(value > 1 ? value / 100 : value, 0, 1);
