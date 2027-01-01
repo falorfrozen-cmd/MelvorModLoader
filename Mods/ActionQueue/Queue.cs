@@ -37,7 +37,9 @@ public enum Until { Stops, Item, Level, Minutes, ItemLeft, Made, Times, Spent, N
     Currency,
     // The toolbelt holding at least N of an item, or fewer than N: an "only if", and a "Loop until" step's goal. "At least"
     // is also a plain step's goal for what it puts in the toolbelt as it makes it (Step.ToToolbelt; see Queue.OwnBeltGoal).
-    ToolAtLeast, ToolBelow }   // new kinds go at the end: saved queues store the number
+    ToolAtLeast, ToolBelow,
+    // A fight's goal: only N Prayer Points left (its prayers use them up).
+    PrayerLeft }   // new kinds go at the end: saved queues store the number
 
 /// <summary>
 /// One goal of a step and what it counts from. A step is a goal itself; <see cref="Step.Or"/> is its second one.
@@ -289,8 +291,8 @@ public sealed class Step : IGoal
     /// <summary>An Unequip step for a toolbelt item (not gear).</summary>
     [JsonIgnore] public bool IsUnequipToolbelt => IsUnequip && Subject == ToolbeltStack;
     /// <summary>
-    /// A "do" step (Auto.cs): something the player clicks that is not an action, TargetId "kind:id" (open chests, plant,
-    /// quests, stars, a path, a stance, a spell, animals). Its own entity: an older version skips it as unknown.
+    /// A "do" step (Auto.cs): something the player clicks that is not an action, TargetId "kind:id" (open chests,
+    /// buy a plot, quests, stars, a path, a stance, a spell). Its own entity: an older version skips it as unknown.
     /// </summary>
     public const string DoEntity = "ActionQueue:Do";
     [JsonIgnore] public bool IsDo => Entity == DoEntity;
@@ -392,6 +394,7 @@ public sealed class Step : IGoal
         Until.Event => Lang.P("goal.event", amount, "until {event} is seen", "until {event} is seen {count:N0} times", ("event", subjectName)),
         Until.Mastery => Lang.F("goal.mastery", "until the mastery task \"{task}\" is complete", ("task", Mastery.NameOf(subject, subjectName))),
         Until.FoodRunsOut => Lang.T("goal.food_runs_out", "until the food runs out"),
+        Until.PrayerLeft => amount <= 0 ? Lang.T("goal.prayer_left_none", "until no Prayer Points are left") : Lang.P("goal.prayer_left", amount, "until only {count:N0} Prayer Point is left", "until only {count:N0} Prayer Points are left"),
         Until.ToolRunsOut => Lang.F("goal.tool_runs_out", "until no {item} is left in the toolbelt", ("item", subjectName)),
         Until.ToolAtLeast => Lang.F("goal.tool", "until the toolbelt holds {amount:N0} {item}", ("amount", amount), ("item", subjectName)),
         Until.ToolBelow => Lang.F("goal.tool_below", "until the toolbelt holds fewer than {amount:N0} {item}", ("amount", amount), ("item", subjectName)),
@@ -453,9 +456,6 @@ public static partial class Queue
         /// <summary>The saved queue the steps above came from ("" when they were never saved).</summary>
         public string Name { get; set; } = "";
         public Dictionary<string, Preset> Presets { get; set; } = new();
-        /// <summary>What "do" steps have set going beside the queue (farming category -> recipe; missing: nothing).</summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public Dictionary<string, string>? Tended { get; set; }
         public bool SideBySide { get; set; } = true;
         /// <summary>What to do while the queue waits and once it is done (null: nothing).</summary>
         public Step? Idle { get; set; }
@@ -469,6 +469,9 @@ public static partial class Queue
         /// <summary>0.26.0+: a Herblore step whose goal is reached bottles the rest of its brew first.</summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public bool FinishBrew { get; set; }
+        /// <summary>The bottom bar is kept steady while the queue runs.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool SteadyBar { get; set; }
         /// <summary>0.25.0+: the window puts new steps at the top of the list (of their lane) instead of at the end.</summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
         public bool AddTop { get; set; }
@@ -1055,6 +1058,8 @@ public static partial class Queue
     public static bool HideQueueButton { get; private set; }
     /// <summary>0.26.0 (rmobis on Nexus): a Herblore step whose goal is reached bottles the rest of the brew before it ends.</summary>
     public static bool FinishBrew { get; private set; }
+    /// <summary>The game's bottom bar stays open and in place while the queue runs (see <see cref="ActionQueue.SteadyBar"/>).</summary>
+    public static bool SteadyBar { get; private set; }
     /// <summary>0.25.0 (TiberXtreme on Nexus): the window's new steps go to the top of the list (of their lane), not to the end.</summary>
     public static bool AddTop { get; private set; }
     /// <summary>Not before this moment (queue clock): just after a character is opened or offline progress ends, the game and Multitask settle first.</summary>
@@ -1126,9 +1131,6 @@ public static partial class Queue
         s_character = game.CharacterName;
         lock (s_itemsLock) s_items = game.Data.GetDataRegistryOutput<Item>().GetAllObjects().ToDictionary(i => i.Id);
         Read().TryGetValue(s_character, out Saved? saved);
-        s_tended = saved?.Tended ?? new Dictionary<string, string>();
-        s_tendFailed = false;
-        s_tendClock = 0;
         Steps = saved?.Steps ?? new List<Step>();
         Repeat = saved?.Repeat ?? false;
         s_onceLanes = new HashSet<int>(saved?.OnceLanes ?? new List<int>());
@@ -1148,6 +1150,7 @@ public static partial class Queue
         GameCreate = saved?.GameCreate ?? false;
         HideQueueButton = saved?.HideQueueButton ?? false;
         FinishBrew = saved?.FinishBrew ?? false;
+        SteadyBar = saved?.SteadyBar ?? false;
         AddTop = saved?.AddTop ?? false;
         IdleSays("");
         s_idleOwned = s_idleBlocked = s_idleRanOut = false;
@@ -1346,8 +1349,8 @@ public static partial class Queue
             // Only this character's entry is replaced in what is on disk right now.
             Dictionary<string, Saved> all = Read();
             Snapshot? run = withRun ? TakeSnapshot() : all.TryGetValue(s_character, out Saved? old) ? old.Run : null;
-            all[s_character] = new Saved { Tended = s_tended.Count == 0 ? null : s_tended, Steps = Steps, Repeat = Repeat, OnceLanes = s_onceLanes.OrderBy(l => l).ToList(), StopWhen = StopWhen, StopAtEnd = StopAtEnd,
-                Then = Then == "" ? null : Then, Name = Name, Presets = new Dictionary<string, Preset>(s_presets), SideBySide = SideBySide, Idle = Idle, IdleAlways = IdleAlways, GameCreate = GameCreate, HideQueueButton = HideQueueButton, FinishBrew = FinishBrew, AddTop = AddTop, Run = run };
+            all[s_character] = new Saved { Steps = Steps, Repeat = Repeat, OnceLanes = s_onceLanes.OrderBy(l => l).ToList(), StopWhen = StopWhen, StopAtEnd = StopAtEnd,
+                Then = Then == "" ? null : Then, Name = Name, Presets = new Dictionary<string, Preset>(s_presets), SideBySide = SideBySide, Idle = Idle, IdleAlways = IdleAlways, GameCreate = GameCreate, HideQueueButton = HideQueueButton, FinishBrew = FinishBrew, SteadyBar = SteadyBar, AddTop = AddTop, Run = run };
             File.WriteAllText(FilePath, JsonSerializer.Serialize(all, new JsonSerializerOptions { WriteIndented = true }));
         }
         catch (Exception e) { Log("The queue could not be saved: " + e.Message); }
@@ -1708,6 +1711,15 @@ public static partial class Queue
         if (FinishBrew == on) return;
         FinishBrew = on;
         Trace(on ? "a Herblore step finishes its brew before it ends" : "a Herblore step ends as soon as its goal is reached");
+        Save();
+        RaiseChanged();
+    }
+
+    public static void SetSteadyBar(bool on)
+    {
+        if (SteadyBar == on) return;
+        SteadyBar = on;
+        Trace(on ? "the bottom bar is kept steady while the queue runs" : "the bottom bar is left as the game shows it");
         Save();
         RaiseChanged();
     }
@@ -2990,6 +3002,7 @@ public static partial class Queue
                 Until.FoodRunsOut => FoodSlot(game, step.Entity)?.SelectedFood?.Item is { } food
                     ? Lang.F("queue.done_no_left_bank_food", "done: no {food} left in the bank (its food), nothing to do", ("food", food.DisplayName.GetPluralText(2)))
                     : Lang.T("queue.done_no_food_selected_nothing", "done: no food is selected for it, nothing to do"),
+                Until.PrayerLeft => Lang.F("queue.done_prayer_left_nothing", "done: already only {owned:N0} Prayer Points left, nothing to do", ("owned", PrayerPoints(game))),
                 Until.ToolRunsOut => Lang.F("queue.done_none_toolbelt_nothing", "done: no {item} is in the toolbelt, nothing to do", ("item", already.SubjectName)),
                 Until.ToolAtLeast when movedIn => DoneText(game, step),
                 Until.ToolAtLeast => Lang.F("queue.done_toolbelt_already_holds", "done: the toolbelt already holds {count:N0} {item}, nothing to do", ("count", InToolbelts(game, already.Subject)), ("item", already.SubjectName)),
@@ -4226,6 +4239,9 @@ public static partial class Queue
     static long Money(Game game, IGoal g) =>
         CurrencyOf(game, g.Subject) is { } currency ? Bank(game)?.Wallet.GetQuantity(currency) ?? 0 : 0;
 
+    static long PrayerPoints(Game game) =>
+        CurrencyOf(game, "MelvorBase:PrayerPoints") is { } points ? Bank(game)?.Wallet.GetQuantity(points) ?? 0 : 0;
+
     /// <summary>For the window: the game's currencies (id and name), gold first.</summary>
     public static List<(string Id, string Name)> Currencies(Game game)
     {
@@ -4649,6 +4665,7 @@ public static partial class Queue
         Until.Event => Seen(step, g) >= g.Amount,
         Until.Mastery => Mastery.Find(g.Subject) is { Done: true },
         Until.FoodRunsOut => FoodLeft(game, step) == 0,   // (a skill with no food slot never runs out)
+        Until.PrayerLeft => PrayerPoints(game) <= g.Amount,
         Until.ToolRunsOut => ToolLeft(game, step, g) == 0,   // (nor does an item no toolbelt takes)
         Until.Currency => CurrencyOf(game, g.Subject) != null && Money(game, g) >= g.Amount,
         Until.ToolAtLeast => InToolbelts(game, g.Subject) >= BeltTarget(game, g),   // (what the step puts in as it makes it: see OwnBeltGoal)
@@ -4656,7 +4673,7 @@ public static partial class Queue
     };
 
     /// <summary>Goals that read a number off the game (the bank, a level, a constellation): already reached before the step starts means nothing to do.</summary>
-    static bool ReadsTheGame(IGoal g) => g.Until is Until.Item or Until.Level or Until.ItemLeft or Until.Nodes or Until.Mastery or Until.FoodRunsOut or Until.ToolRunsOut or Until.Currency or Until.ToolAtLeast;
+    static bool ReadsTheGame(IGoal g) => g.Until is Until.Item or Until.Level or Until.ItemLeft or Until.Nodes or Until.Mastery or Until.FoodRunsOut or Until.ToolRunsOut or Until.Currency or Until.ToolAtLeast or Until.PrayerLeft;
 
     /// <summary>"done" with the reason when the step's second goal ended it (the first one is the plain "done").</summary>
     static string DoneText(Game game, Step step) =>
@@ -4702,6 +4719,7 @@ public static partial class Queue
         Until.Event => $"{g.SubjectName} {Seen(step, g):N0} / {g.Amount:N0}",
         Until.Mastery => Mastery.Find(g.Subject) is { } task ? Lang.F("queue.mastery_task", "mastery task {progressText}", ("progressText", Mastery.ProgressText(task))) : Lang.T("queue.mastery_task_not_game", "mastery task not in this game"),
         Until.FoodRunsOut => FoodText(game, step),
+        Until.PrayerLeft => Lang.F("progress.prayer_left", "{owned:N0} Prayer Points left, stops at {amount:N0}", ("owned", PrayerPoints(game)), ("amount", g.Amount)),
         Until.ToolRunsOut => ToolText(game, step, g),
         Until.ToolAtLeast => step.HasOthers
             ? Lang.F("progress.tool_named", "{now:N0} / {amount:N0} {item} in the toolbelt", ("now", InToolbelts(game, g.Subject)), ("amount", g.Amount), ("item", g.SubjectName))

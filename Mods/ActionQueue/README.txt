@@ -64,7 +64,8 @@ columns' widths; a double-click on one puts the normal widths back. All of it is
      (Climbing, Jumping...; see AGILITY TECHNIQUES).
      Astrology has two more goals (see ASTROLOGY). Every skill also has "a mastery task
      is complete" (see MASTERY TASKS). A fight, Thieving and Agility also have "the food
-     runs out" (see FOOD). A skill that uses up potions or oven mitts also has "a toolbelt
+     runs out" (see FOOD), and a fight also has "only this many Prayer Points are left"
+     (see PRAYER POINTS). A skill that uses up potions or oven mitts also has "a toolbelt
      item runs out" (see TOOLBELT). "I have this much currency" waits for your wallet
      (see CURRENCY).
   2b. Tick "or" to give the step a second goal: a row "or until ..." appears. "+ or" at
@@ -97,7 +98,7 @@ columns' widths; a double-click on one puts the normal widths back. All of it is
   A step can also sell, buy, equip, take something off, or go on with a saved queue: choose
   "Sell from the bank", "Buy from the shop", "Equip", "Unequip" or "Go to a saved queue" at
   the end of the skill list (see SELLING, BUYING, EQUIP, UNEQUIP and GO TO A SAVED QUEUE).
-  "Do (open, plant, quests, stars...)" is there too: see DO.
+  "Do (open, quests, spell, stars...)" is there too: see DO.
   Steps in the list can be grouped into one "Loop until" step (see LOOP UNTIL).
 While the queue runs, one line at the top of the screen shows the current step.
 The list's Time column shows how long a running step has been at it, and how long a finished
@@ -128,7 +129,7 @@ first: press it twice. "Start the queue" waits until there is a step, and while 
 runs it reads "Pause the queue".
 Under the list, "Queue options" opens what you set once: what the character does while the
 queue waits and after it, "Also when the queue is not running", the game's Create button,
-"Finish the Herblore brew before the next step",
+"Finish the Herblore brew before the next step", "Keep the bottom bar steady while the queue runs",
 "Stop the queue when" and "When it ends, start the saved queue". Closed, its row says in a
 few words what is set there.
 "Finish the Herblore brew before the next step" (off until you tick it): one Herblore brew is
@@ -139,6 +140,12 @@ bottles, and each of them uses its ingredients as usual (when they run out, the 
 A goal that uses something up ("only N left", "until N are used") still ends at once, and so
 does the game's Stop button. "Stop the queue when" set to "at once" doesn't wait for it either.
 After Pause and Start the step goes on with the same brew.
+"Keep the bottom bar steady while the queue runs" (off until you tick it): the game's bottom bar
+starts its items and XP per hour over with each action and closes when one stops, so with a loop
+or short steps it empties and jumps all the time. With this ticked it stays open between two
+steps, its parts keep their place, and its rates cover the whole tracking period chosen in the
+bar (10 minutes, for example). For that the bar's own "current only" button is switched off while
+the queue runs. In a loop over several skills the bar still changes to the skill that runs.
 To change a step, double-click it (or select it and press "Edit", the first button under the
 list): the step is shown in the form above and its row in the list is marked. Change
 what you like and press "Save step N": it stays in its place ("Cancel" leaves it as it
@@ -314,26 +321,19 @@ shows that rank instead of its price) and can still be queued for later.
 
 DO
 --
-Choose "Do (open, plant, quests, stars...)" at the end of the skill list for things that are
+Choose "Do (open, quests, spell, stars...)" at the end of the skill list for things that are
 a click in the game, not an action. Pick one of these:
 
   - Open: opens all of an item you have (chests, bird nests, seed packs).
-  - Plant and tend: plants a crop on every plot you own of its kind, and buys the first plot
-    if you have none. From then on it harvests, composts, waters and replants beside the
-    queue. "The best there are seeds for" chooses the crop anew each time.
-  - Stop tending, and Buy a farming plot.
-  - Keep animals: buys land and the first enclosure if needed, then animals until it is full
-    or the money runs out. It turns on the game's "buy again" box for that animal. From then
-    on it pets the animals and repairs enclosures beside the queue.
-  - Improve enclosures: the next tier of the enclosures that hold that animal.
+  - Buy a farming plot: the next plot of that kind.
   - Quest: accepts it, hands in what it asks for and takes the reward; one quest or all.
   - Agility path, Attack stance, Spell, and Unlock stars.
 
 Good to know:
   - Each one goes through the game's own functions, with their costs and requirements. What
     is not possible yet is skipped, and the step says why.
-  - Tending goes on while the queue is paused, but only while the game is open.
-  - In a share code, a crop can also be planted once on one plot: "farm:<recipe>/<plot number>".
+  - Each one is done once, when the queue comes to it. In a queue that goes round it is done
+    again in each round.
 
 EQUIP
 -----
@@ -421,6 +421,16 @@ A fight, Thieving and Agility each eat from their own food box. Two things work 
     fits. With no food chosen, or none left, the step ends at once and says so.
 Example (start over at the end ON): Cooking: Shrimp, make 200 more -> Equip: Shrimp for
 Thieving -> Thieving: Bandit Chief until the food runs out -> again.
+
+
+PRAYER POINTS
+-------------
+"Only this many Prayer Points are left" ends a fight before its prayers run dry, e.g. fight
+until the food runs out, or until only 9 Prayer Points are left. It is reached at the number
+or below it, so a fight that starts there is done at once.
+  - One use can take more than one point: with a prayer that costs 5, 0 may never be reached
+    (3 are left and the prayer cannot use them). The number starts at 9 because no prayer
+    costs more than 10.
 
 
 BAIT
@@ -716,6 +726,7 @@ level. "A skill reaches this level" lists them right after Agility, e.g. run a c
 WHEN THE QUEUE WAITS OR ENDS
 ----------------------------
 Under "Queue options" (below the list): "While waiting, and when done, do" [skill] [action].
+Without the Multitask mod's slots it reads "When done, do", as only that part applies then.
 Pick something there (or press "Use my current action") and your character never stands
 still:
   - While every step that is left is waiting (for materials, for its skill to be free),
@@ -726,7 +737,7 @@ still:
   - It is not started when it would use up what a waiting step needs.
   - Press Stop on it in the game and the queue leaves it alone until you start the queue
     again. If it is a fight and your character dies, it does not walk back in.
-  - "Also when the queue is not running" (a check box under it, off by default): the
+  - "Also when the queue is not running" (a check box next to it, off by default): the
     action then also runs while the queue is paused, finished or not used at all,
     whenever your character does nothing. Press Stop on it (or on anything else) and it
     waits until you start something yourself; when that ends, it comes back. It waits a
@@ -795,8 +806,8 @@ Press "Saved queues" at the top of the window.
     if" or the stop, AQ14:...; with a hunt's own trap or bait, AQ15:...; with a "Loop until"
     step, AQ17:...; with a fishing step's own priority fish or bait, AQ18:...; with a Buy
     step, AQ19:...; with a goal or an "only if" about how many the toolbelt holds, or a
-    step that puts what it makes in the toolbelt, AQ20:...; with a Do step, AQ21:...).
-    Paste it in a chat. A
+    step that puts what it makes in the toolbelt, AQ20:...; with "only this many Prayer
+    Points are left", AQ21:...; with a Do step, AQ22:...). Paste it in a chat. A
     version older than 0.10 cannot read an AQ2 code, one older than 0.12 an AQ3 code, one
     older than 0.13 an AQ4 code, one older than 0.15 an AQ5 code, one older than 0.17 an AQ6
     code, one older than 0.18 an AQ7 code, one older than 0.19 an AQ8 code, one older than

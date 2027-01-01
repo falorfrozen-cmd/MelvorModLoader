@@ -582,7 +582,7 @@ public static partial class Queue
                 continue;
             }
             if (step.IsEquip || step.IsUnequip) { unsure.Add(step.TargetId); continue; }
-            if (step.IsDo) continue;   // (what it opens, plants or hands in is not foretold)
+            if (step.IsDo) continue;   // (what it opens or hands in is not foretold)
             Maker? m = MakerFor(game, step);
             if (m == null) { anything = true; continue; }
             string product = m.Product.Id;

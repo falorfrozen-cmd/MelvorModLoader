@@ -12,7 +12,6 @@ using GamesByMalcs.Melvor2.Entities.Bank;
 using GamesByMalcs.Melvor2.Entities.Combat;
 using GamesByMalcs.Melvor2.Entities.Farming;
 using GamesByMalcs.Melvor2.Entities.Quests;
-using GamesByMalcs.Melvor2.Entities.Ranching;
 using Godot;
 
 namespace ActionQueue;
@@ -34,8 +33,7 @@ public sealed partial class QueueWindow
         }
         void Part(Action fill) { try { fill(); } catch (Exception e) { Queue.Log("The Do list is incomplete: " + e.Message); } }
 
-        string open = Lang.T("auto.group.open", "Open"), farm = Lang.T("auto.group.farm", "Plant and tend"), plot = Lang.T("auto.group.plot", "Buy a farming plot"),
-            farmStop = Lang.T("auto.group.farmstop", "Stop tending"), ranch = Lang.T("auto.group.ranch", "Keep animals"), enclosure = Lang.T("auto.group.enclosure", "Improve enclosures"),
+        string open = Lang.T("auto.group.open", "Open"), plot = Lang.T("auto.group.plot", "Buy a farming plot"),
             quest = Lang.T("auto.group.quest", "Quest"), path = Lang.T("auto.group.path", "Agility path"), stance = Lang.T("auto.group.stance", "Attack stance"),
             spell = Lang.T("auto.group.spell", "Spell"), stars = Lang.T("auto.group.stars", "Unlock stars");
 
@@ -53,23 +51,7 @@ public sealed partial class QueueWindow
         {
             if (Queue.EntityOf<FarmingEntity>(game) is not { } farming) return;
             foreach (ActiveFarmingCategory category in farming.Passive.ActiveCategories.Values)
-            {
-                string name = category.Data.DisplayName.Text;
-                foreach (FarmingRecipe recipe in category.Recipes) Add(farm, Queue.AutoKinds.Farm, recipe.Id, recipe.DisplayName.Text, name, recipe.Icon, "", recipe.Requirements, recipe.DisplayRequirements);
-                Add(farm, Queue.AutoKinds.FarmBest, category.Data.Id, Lang.F("auto.best_seeds", "{category}: the best there are seeds for", ("category", name)), name);
-                Add(plot, Queue.AutoKinds.Plot, category.Data.Id, name, "", null, $"{category.PurchasedPlotCount} / {category.Plots.Count}");
-                Add(farmStop, Queue.AutoKinds.FarmStop, category.Data.Id, name);
-            }
-        });
-        Part(() =>
-        {
-            if (Queue.EntityOf<RanchingEntity>(game) is not { } ranching) return;
-            foreach (RanchingAnimal animal in ranching.Passive.FirstEnclosureCache.Values.SelectMany(e => e.Animals).Distinct())
-            {
-                string name = animal.DisplayName.GetPluralText(2);
-                Add(ranch, Queue.AutoKinds.Ranch, animal.Id, name, "", animal.Icon, "", animal.Requirements, animal.DisplayRequirements);
-                Add(enclosure, Queue.AutoKinds.Enclosure, animal.Id, name, "", animal.Icon, "", animal.Requirements, animal.DisplayRequirements);
-            }
+                Add(plot, Queue.AutoKinds.Plot, category.Data.Id, category.Data.DisplayName.Text, "", null, $"{category.PurchasedPlotCount} / {category.Plots.Count}");
         });
         Part(() =>
         {
@@ -109,6 +91,20 @@ public sealed partial class QueueWindow
         return entries;
     }
 
-    /// <summary>The picture in front of a "do" step: the item's or the recipe's, or its skill's.</summary>
-    static Texture2D? AutoIcon(Game game, Step step) => AutoEntries(game).FirstOrDefault(e => e.Key == step.TargetId)?.Icon;
+    /// <summary>The picture in front of a "do" step: what it is about, or its skill's.</summary>
+    static Texture2D? AutoIcon(Game game, Step step)
+    {
+        var (kind, id, part) = Queue.AutoParts(step.TargetId);
+        return kind switch
+        {
+            Queue.AutoKinds.Open => game.Data.GetDataRegistryOutput<Item>().GetAllObjects().FirstOrDefault(i => i.Id == id)?.Icon,
+            Queue.AutoKinds.Plot => Queue.EntityOf<FarmingEntity>(game)?.Icon,
+            Queue.AutoKinds.Quest => Queue.EntityOf<QuestsEntity>(game)?.Icon,
+            Queue.AutoKinds.Path => Queue.EntityOf<AgilityEntity>(game)?.Action.Courses.Values.FirstOrDefault(c => c.Course.Id == id)?.Course.Icon,
+            Queue.AutoKinds.Stance => game.Data.GetDataRegistryOutput<WeaponType>().GetAllObjects().FirstOrDefault(w => w.Id == id)?.Stances.FirstOrDefault(s => s.Id == part)?.Icon,
+            Queue.AutoKinds.Spell => Queue.EntityOf<CombatEntity>(game)?.MagicSpells.ActiveSpells.Keys.FirstOrDefault(s => s.Id == id)?.Icon,
+            Queue.AutoKinds.Stars => Queue.EntityOf<AstrologyEntity>(game)?.Action.ActiveConstellations.Keys.FirstOrDefault(c => c.Id == id)?.Icon,
+            _ => null,
+        };
+    }
 }

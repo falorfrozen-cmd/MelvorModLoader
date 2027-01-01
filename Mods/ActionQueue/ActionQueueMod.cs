@@ -42,6 +42,7 @@ public class ActionQueueMod : IMod
         Lang.Changed += () => Callable.From(LanguageChanged).CallDeferred();
         ctx.Frame += Tick;
         GameButtons.Watch(ctx.Tree);
+        _ = new SteadyBar(ctx.Tree, ctx.Log);
         // A character is opened: the game adds its screen, then computes the time it was closed. Bind right here,
         // so a queue that was running carries on through that time.
         ctx.Tree.NodeAdded += node =>
@@ -82,7 +83,7 @@ public class ActionQueueMod : IMod
             if (_lastTick == 0 || now - _lastTick > 3000) Queue.HoldIdle();
             double seconds = _lastTick == 0 ? 0.5 : (now - _lastTick) / 1000.0;
             _lastTick = now;
-            if (_game != null) { Queue.Tick(_game, System.Math.Min(seconds, 5)); Queue.Tend(_game, System.Math.Min(seconds, 5)); }
+            if (_game != null) Queue.Tick(_game, System.Math.Min(seconds, 5));
             UpdateChip();
         }
 

@@ -67,9 +67,11 @@ public static class Share
     /// instead of running the loop for ever, or taking the step always.
     /// (AQ19 is the Buy step's, 0.27.0.)</summary>
     public const string Prefix20 = "AQ20:";
+    /// <summary>Codes with "only this many Prayer Points are left": an older version refuses them instead of fighting on for ever.</summary>
+    public const string Prefix21 = "AQ21:";
 
     /// <summary>Codes with a "do" step: an older version refuses them instead of skipping the steps it does not know.</summary>
-    public const string Prefix21 = "AQ21:";
+    public const string Prefix22 = "AQ22:";
 
     static bool UsesNew(Step s) => s.Or != null || s.Until > Until.Spent || s.IsEquip || s.IsSwitch;
     static bool Uses018(Step s) => Techniques.Is(s.Subject) || s.Others.Any(g => Techniques.Is(g.Subject));
@@ -86,6 +88,7 @@ public static class Share
     static bool UsesBuy(Step s) => s.IsBuy;
     static bool UsesDo(Step s) => s.IsDo;
     static bool UsesFishSetup(Step s) => s.Entity == Step.FishingId && (s.Mode != null || s.FishBait != null);
+    static bool UsesPrayerLeft(Step s) => s.Until == Until.PrayerLeft || s.Others.Any(g => g.Until == Until.PrayerLeft);
     static bool Uses015(Step s) => s.Or != null && s.More is { Count: > 0 };
     static bool Uses017(Step s) => s.IsToolbelt || s.Until == Until.ToolRunsOut || s.Others.Any(g => g.Until == Until.ToolRunsOut);
     static bool Uses013(Step s) => s.Until == Until.FoodRunsOut || s.Others.Any(g => g.Until == Until.FoodRunsOut) || s.IsFood;
@@ -163,7 +166,7 @@ public static class Share
     }
 
     static bool Sensible(int until, double amount) =>
-        (until >= 0 && until <= (int)Until.ToolRunsOut || until == (int)Until.Currency || Queue.IfIsTool((Until)until)) && !double.IsNaN(amount) && !double.IsInfinity(amount) && amount >= 0 && amount <= 1_000_000_000;
+        (until >= 0 && until <= (int)Until.ToolRunsOut || until is (int)Until.Currency or (int)Until.PrayerLeft || Queue.IfIsTool((Until)until)) && !double.IsNaN(amount) && !double.IsInfinity(amount) && amount >= 0 && amount <= 1_000_000_000;
 
     /// <summary>A goal's shown name in a code: a mastery task's in the game's words (never an older saved placeholder, 0.24.2).</summary>
     static string Named(Until until, string subject, string saved) => until == Until.Mastery ? Mastery.NameOf(subject, saved) : saved;
@@ -180,7 +183,8 @@ public static class Share
         byte[] json = JsonSerializer.SerializeToUtf8Bytes(packed);
         using var buffer = new MemoryStream();
         using (var deflate = new DeflateStream(buffer, CompressionLevel.SmallestSize, leaveOpen: true)) deflate.Write(json, 0, json.Length);
-        string head = steps.Any(s => UsesDo(s) || s.Inner?.Any(UsesDo) == true) ? Prefix21
+        string head = steps.Any(s => UsesDo(s) || s.Inner?.Any(UsesDo) == true) ? Prefix22
+            : steps.Any(s => UsesPrayerLeft(s) || s.Inner?.Any(UsesPrayerLeft) == true) ? Prefix21
             : steps.Any(s => UsesToolIf(s) || s.Inner?.Any(UsesToolIf) == true) ? Prefix20
             : steps.Any(s => UsesBuy(s) || s.Inner?.Any(UsesBuy) == true) ? Prefix19
             : steps.Any(s => UsesFishSetup(s) || s.Inner?.Any(UsesFishSetup) == true) ? Prefix18 : steps.Any(s => s.IsLoop) ? Prefix17 : Head(steps, stop, stopAtEnd);
@@ -214,10 +218,10 @@ public static class Share
         code = new string((code ?? "").Where(c => !char.IsWhiteSpace(c)).ToArray());
         if (code.Length == 0) { problem = Lang.T("share.there_no_code_read_paste", "There is no code to read. Paste one into the box first."); return false; }
         if (code.Length > MaxCodeLength) { problem = Lang.T("share.text_too_long_share_code", "That text is too long to be a share code."); return false; }
-        string prefix = new[] { Prefix21, Prefix20, Prefix19, Prefix18, Prefix17, Prefix15, Prefix14, Prefix12, Prefix11, Prefix10, Prefix9, Prefix8, Prefix7, Prefix6, Prefix5, Prefix4, Prefix3, Prefix2 }.FirstOrDefault(p => code.StartsWith(p, StringComparison.Ordinal)) ?? Prefix;
+        string prefix = new[] { Prefix22, Prefix21, Prefix20, Prefix19, Prefix18, Prefix17, Prefix15, Prefix14, Prefix12, Prefix11, Prefix10, Prefix9, Prefix8, Prefix7, Prefix6, Prefix5, Prefix4, Prefix3, Prefix2 }.FirstOrDefault(p => code.StartsWith(p, StringComparison.Ordinal)) ?? Prefix;
         if (!code.StartsWith(prefix, StringComparison.Ordinal))
         {
-            // "AQ21:..." and later (and AQ16): made by a newer Action Queue than this one.
+            // "AQ23:..." and later (and AQ16): made by a newer Action Queue than this one.
             int colon = code.IndexOf(':');
             problem = colon > 2 && colon <= 6 && code.StartsWith("AQ", StringComparison.Ordinal) && code[2..colon].All(char.IsDigit)
                 ? Lang.T("share.code_was_made_by_newer", "That code was made by a newer version of Action Queue. Update the mod to read it.")
