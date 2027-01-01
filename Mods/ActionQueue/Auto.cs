@@ -32,6 +32,8 @@ public static partial class Queue
         public const string Path = "path";            // agility course / path
         public const string Stance = "stance";        // weapon type / attack stance
         public const string Spell = "spell";          // magic spell
+        public const string Farm = "farm";            // farming recipe, or recipe / plot number (1 is the first)
+        public const string FarmBest = "farmbest";    // farming category: the best recipe there are seeds for
         public const string Stars = "stars";          // constellation, or constellation / node
     }
 
@@ -67,6 +69,10 @@ public static partial class Queue
             switch (kind)
             {
                 case AutoKinds.Open: return ItemOf(game, id) is { } item && item.Capabilities.TryGet<OpenableCapability>(out _);
+                case AutoKinds.Farm:
+                    return EntityOf<FarmingEntity>(game) is { } farm && RecipeOf(farm, id) is { } crop
+                        && (part == "" || int.TryParse(part, out int number) && number >= 1 && number <= farm.Passive.ActiveCategories[crop.Category].Plots.Count());
+                case AutoKinds.FarmBest:
                 case AutoKinds.Plot: return FarmingCategoryOf(EntityOf<FarmingEntity>(game), id) != null;
                 case AutoKinds.Quest: return EntityOf<QuestsEntity>(game) is { } quests && (id == "*" || quests.Quests.ActiveQuests.Keys.Any(q => q.Id == id));
                 case AutoKinds.Path:
@@ -92,6 +98,8 @@ public static partial class Queue
         AutoKinds.Path => Lang.T("auto.goal.path", "choose this path"),
         AutoKinds.Stance => Lang.T("auto.goal.stance", "fight in this stance"),
         AutoKinds.Spell => Lang.T("auto.goal.spell", "cast this spell"),
+        AutoKinds.Farm => Lang.T("auto.goal.farm", "harvest and replant once"),
+        AutoKinds.FarmBest => Lang.T("auto.goal.farmbest", "harvest once, replant the best there are seeds for"),
         AutoKinds.Stars => Lang.T("auto.goal.stars", "unlock what can be unlocked"),
         _ => "",
     };
@@ -119,6 +127,8 @@ public static partial class Queue
                 case AutoKinds.Path: DoPath(game, step, id, part); break;
                 case AutoKinds.Stance: DoStance(game, step, id, part); break;
                 case AutoKinds.Spell: DoSpell(game, step, id); break;
+                case AutoKinds.Farm: DoFarm(game, step, RecipeOf(EntityOf<FarmingEntity>(game), id)!, part); break;
+                case AutoKinds.FarmBest: DoFarmBest(game, step, id); break;
                 case AutoKinds.Stars: DoStars(game, step, id, part); break;
             }
         }
@@ -260,6 +270,66 @@ public static partial class Queue
         if (!spells.AvailableElements.Contains(spell.Element)) { AutoSkip(step, Lang.T("auto.needs_element", "the weapon that is worn cannot cast this element")); return; }
         spells.SelectSpell(spell);
         AutoChosen(step);
+    }
+
+    static FarmingRecipe? RecipeOf(FarmingEntity? farming, string id) => farming?.Passive.ActiveCategories.Values.SelectMany(c => c.Recipes).FirstOrDefault(r => r.Id == id);
+
+    static void DoFarm(Game game, Step step, FarmingRecipe recipe, string part)
+    {
+        if (Unmet(recipe.Requirements, recipe.DisplayRequirements) is { } needs) { AutoSkip(step, needs); return; }
+        ActiveFarmingCategory category = EntityOf<FarmingEntity>(game)!.Passive.ActiveCategories[recipe.Category];
+        Replant(game, step, part == "" ? category.Plots : category.Plots.Skip(int.Parse(part) - 1).Take(1), recipe);
+    }
+
+    static void DoFarmBest(Game game, Step step, string id) => Replant(game, step, FarmingCategoryOf(EntityOf<FarmingEntity>(game), id)!.Plots, null);
+
+    /// <summary>
+    /// Once: harvests what is ripe, then composts, plants and waters the plots that are empty (recipe null: the best there are
+    /// seeds for). What still grows stays. Only a plot where something happened counts as work done.
+    /// </summary>
+    static void Replant(Game game, Step step, IEnumerable<ActiveFarmingPlot> plots, FarmingRecipe? recipe)
+    {
+        FarmingPassiveComponent farm = EntityOf<FarmingEntity>(game)!.Passive;
+        int harvested = 0, planted = 0, watered = 0;
+        bool full = false, noSeeds = false;
+        var owned = plots.Where(p => p.IsPurchased).ToList();
+        if (owned.Count == 0) { AutoSkip(step, Lang.T("auto.plot_not_bought", "no plot is bought yet")); return; }
+        foreach (ActiveFarmingPlot plot in owned)
+        {
+            if (plot.CanHarvest)
+            {
+                plot.Harvest();
+                if (plot.CanHarvest) { full = true; continue; }   // (the game leaves it standing when the bank is full)
+                harvested++;
+            }
+            if (plot.PlantedRecipe == null)
+            {
+                if (recipe != null) plot.SelectRecipe(recipe); else SelectBest(farm.ActiveCategories[plot.Plot.Category], plot);
+                if (!plot.CanPlantSelectedRecipe()) { noSeeds = true; continue; }
+                if (plot.SelectedCompost == null && farm.CompostItems.FirstOrDefault(i => farm.Inventory.GetQuantity(i) > 0) is { } any) plot.SelectCompost(any);
+                if (plot.CanCompost && plot.SelectedCompost is { } compost && farm.Inventory.GetQuantity(compost) > 0) plot.Compost();
+                plot.Plant();
+                if (plot.PlantedRecipe != null) planted++;
+            }
+            if (plot.PlantedRecipe != null && plot.CanWater) { plot.Water(); if (plot.IsWatered) watered++; }
+        }
+        if (harvested + planted + watered > 0)
+            AutoDone(step, Lang.F("auto.done_farm", "done: harvested {harvested:N0}, planted {planted:N0}", ("harvested", harvested), ("planted", planted)));
+        else if (full) End(step, StepStatus.Skipped, Lang.T("auto.skipped_bank_full", "skipped: the bank is full"));
+        else if (noSeeds) AutoSkip(step, Lang.T("auto.needs_seeds", "no seeds to plant"));
+        else AutoAlready(step);
+    }
+
+    /// <summary>Selects the recipe with the most experience that is open and has its seeds in the bank (none: leaves the one selected).</summary>
+    static void SelectBest(ActiveFarmingCategory category, ActiveFarmingPlot plot)
+    {
+        FarmingRecipe? before = plot.SelectedRecipe?.Recipe;
+        foreach (FarmingRecipe recipe in category.Recipes.Where(r => Met(r.Requirements)).OrderByDescending(r => r.BaseExperience))
+        {
+            plot.SelectRecipe(recipe);
+            if (plot.CanPlantSelectedRecipe()) return;
+        }
+        if (before != null) plot.SelectRecipe(before);
     }
 
     static void DoStars(Game game, Step step, string id, string part)

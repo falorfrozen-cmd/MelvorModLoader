@@ -328,12 +328,16 @@ a click in the game, not an action. Pick one of these:
   - Buy a farming plot: the next plot of that kind.
   - Quest: accepts it, hands in what it asks for and takes the reward; one quest or all.
   - Agility path, Attack stance, Spell, and Unlock stars.
+  - Harvest and replant: harvests what is ripe on your plots of that kind, then composts,
+    plants and waters the empty ones, once. What still grows stays. "The best there are seeds
+    for" chooses the crop anew for each plot.
 
 Good to know:
   - Each one goes through the game's own functions, with their costs and requirements. What
     is not possible yet is skipped, and the step says why.
   - Each one is done once, when the queue comes to it. In a queue that goes round it is done
     again in each round.
+  - In a share code, a crop can also go on one plot only: "farm:<recipe>/<plot number>".
   - A path, a stance or a spell is a choice, not work: a queue that holds only such steps does
     not go round again.
 

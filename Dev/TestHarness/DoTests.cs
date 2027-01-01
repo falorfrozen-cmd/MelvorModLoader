@@ -64,6 +64,11 @@ static partial class Tests
             int owned = category.PurchasedPlotCount;
             state = Do("plot:" + category.Data.Id);
             Check($"plot: {category.Data.Id}", Done(state) && category.PurchasedPlotCount == owned + 1 || Skipped(state) || owned == category.Plots.Count, $"{owned} -> {category.PurchasedPlotCount}, '{state}'");
+            state = Do("farmbest:" + category.Data.Id);
+            int planted = category.Plots.Count(p => p.PlantedRecipe != null);
+            Check($"farmbest: {category.Data.Id}", category.PurchasedPlotCount == 0 ? Skipped(state) : Done(state) && planted == category.PurchasedPlotCount, $"{planted} of {category.PurchasedPlotCount} planted, '{state}'");
+            string again = Do("farmbest:" + category.Data.Id);
+            Check($"farmbest: what grows stays ({category.Data.Id})", category.Plots.Count(p => p.PlantedRecipe != null) == planted, $"'{again}'");
         }
 
         // ---- path, stance, spell

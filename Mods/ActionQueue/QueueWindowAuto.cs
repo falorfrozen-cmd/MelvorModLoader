@@ -35,7 +35,7 @@ public sealed partial class QueueWindow
 
         string open = Lang.T("auto.group.open", "Open"), plot = Lang.T("auto.group.plot", "Buy a farming plot"),
             quest = Lang.T("auto.group.quest", "Quest"), path = Lang.T("auto.group.path", "Agility path"), stance = Lang.T("auto.group.stance", "Attack stance"),
-            spell = Lang.T("auto.group.spell", "Spell"), stars = Lang.T("auto.group.stars", "Unlock stars");
+            spell = Lang.T("auto.group.spell", "Spell"), farm = Lang.T("auto.group.farm", "Harvest and replant"), stars = Lang.T("auto.group.stars", "Unlock stars");
 
         Part(() =>
         {
@@ -51,7 +51,12 @@ public sealed partial class QueueWindow
         {
             if (Queue.EntityOf<FarmingEntity>(game) is not { } farming) return;
             foreach (ActiveFarmingCategory category in farming.Passive.ActiveCategories.Values)
-                Add(plot, Queue.AutoKinds.Plot, category.Data.Id, category.Data.DisplayName.Text, "", null, $"{category.PurchasedPlotCount} / {category.Plots.Count}");
+            {
+                string name = category.Data.DisplayName.Text;
+                Add(farm, Queue.AutoKinds.FarmBest, category.Data.Id, Lang.F("auto.best_seeds", "{category}: the best there are seeds for", ("category", name)), name);
+                foreach (FarmingRecipe recipe in category.Recipes) Add(farm, Queue.AutoKinds.Farm, recipe.Id, recipe.DisplayName.Text, name, recipe.Icon, "", recipe.Requirements, recipe.DisplayRequirements);
+                Add(plot, Queue.AutoKinds.Plot, category.Data.Id, name, "", null, $"{category.PurchasedPlotCount} / {category.Plots.Count}");
+            }
         });
         Part(() =>
         {
@@ -98,7 +103,8 @@ public sealed partial class QueueWindow
         return kind switch
         {
             Queue.AutoKinds.Open => game.Data.GetDataRegistryOutput<Item>().GetAllObjects().FirstOrDefault(i => i.Id == id)?.Icon,
-            Queue.AutoKinds.Plot => Queue.EntityOf<FarmingEntity>(game)?.Icon,
+            Queue.AutoKinds.Farm => Queue.EntityOf<FarmingEntity>(game)?.Passive.ActiveCategories.Values.SelectMany(c => c.Recipes).FirstOrDefault(r => r.Id == id)?.Icon,
+            Queue.AutoKinds.FarmBest or Queue.AutoKinds.Plot => Queue.EntityOf<FarmingEntity>(game)?.Icon,
             Queue.AutoKinds.Quest => Queue.EntityOf<QuestsEntity>(game)?.Icon,
             Queue.AutoKinds.Path => Queue.EntityOf<AgilityEntity>(game)?.Action.Courses.Values.FirstOrDefault(c => c.Course.Id == id)?.Course.Icon,
             Queue.AutoKinds.Stance => game.Data.GetDataRegistryOutput<WeaponType>().GetAllObjects().FirstOrDefault(w => w.Id == id)?.Stances.FirstOrDefault(s => s.Id == part)?.Icon,
