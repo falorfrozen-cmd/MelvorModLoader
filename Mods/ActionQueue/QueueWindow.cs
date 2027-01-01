@@ -1501,7 +1501,7 @@ public sealed partial class QueueWindow
             _huntFor = "";   // (another character: its own traps)
             _fishFor = null;
             FillLevelChoices(game);
-            Fill(_skillPick, _skills.Select(s => s.Entity.DisplayName.Text).Append(SellChoice).Append(BuyChoice).Append(EquipChoice).Append(UnequipChoice).Append(SwitchChoice).Append(LoopChoice));
+            Fill(_skillPick, _skills.Select(s => s.Entity.DisplayName.Text).Append(SellChoice).Append(BuyChoice).Append(EquipChoice).Append(UnequipChoice).Append(DoChoice).Append(SwitchChoice).Append(LoopChoice));
             Fill(_idleSkill, _skills.Select(s => s.Entity.DisplayName.Text).Prepend(Lang.T("window.nothing", "Nothing")));
             // the skills that eat food: the fight first, as the game's own bank lists them
             _foodSkill.Clear();
@@ -2302,6 +2302,7 @@ public sealed partial class QueueWindow
         }
         if (Looping) { _target.SetEntries(new List<PickEntry<Target>>()); return; }
         if (_game != null && Buying) { List<PickEntry<Target>> wares = BuyEntries(_game, select); _target.SetEntries(wares, KeyIn(wares, select) ?? wares.FirstOrDefault(e => !e.Muted && e.Enabled)?.Key ?? wares.FirstOrDefault(e => e.Enabled)?.Key); return; }
+        if (_game != null && Doing) { List<PickEntry<Target>> things = AutoEntries(_game); _target.SetEntries(things, KeyIn(things, select) ?? things.FirstOrDefault(e => !e.Muted)?.Key); return; }
         if (_game != null && Switching) { List<PickEntry<Target>> queues = SavedQueueEntries(); _target.SetEntries(queues, KeyIn(queues, select) ?? queues.FirstOrDefault(e => e.Enabled)?.Key); return; }
         if (_game == null || _skillPick.Selected < 0 || _skillPick.Selected >= _skills.Count) return;
         var (entity, action) = _skills[_skillPick.Selected];
@@ -2712,6 +2713,13 @@ public sealed partial class QueueWindow
         _amount.Value = amount;
         return picked && _target.SelectedKey == purchaseId;
     }
+    /// <summary>For tests: the Do face of the form (a "do" step's target, "kind:id").</summary>
+    public bool ChooseDo(string target)
+    {
+        _skillPick.Select(DoAt);
+        _skillPick.EmitSignal(OptionButton.SignalName.ItemSelected, DoAt);
+        return _target.Pick(target) && _target.SelectedKey == target;
+    }
     public bool SellFaceShown => Selling && _item.Control.Visible && !_target.Control.Visible && _keepShown;
     /// <summary>For tests: the Equip and "go to a saved queue" faces, the "or until" row and the astrology goals, as clicks do them.</summary>
     public bool ChooseEquip(string targetId, double keep)
@@ -2811,23 +2819,26 @@ public sealed partial class QueueWindow
     static string EquipChoice => Lang.T("window.choice.equip", "Equip");
     static string SwitchChoice => Lang.T("window.choice.go_to", "Go to a saved queue");
     static string UnequipChoice => Lang.T("window.choice.unequip", "Unequip");
+    static string DoChoice => Lang.T("window.choice.do", "Do (open, quests, spell, stars...)");
     static string LoopChoice => Lang.T("window.choice.loop", "Loop until (the selected steps)");
-    // (the choices after the skills, in the list's order: sell, buy (0.27.0), equip, unequip (0.22.0), go to a saved queue)
+    // (the choices after the skills, in the list's order: sell, buy (0.27.0), equip, unequip (0.22.0), do, go to a saved queue)
     int SellAt => _skills.Count;
     int BuyAt => _skills.Count + 1;
     int EquipAt => _skills.Count + 2;
     int UnequipAt => _skills.Count + 3;
-    int SwitchAt => _skills.Count + 4;
-    int LoopAt => _skills.Count + 5;
+    int DoAt => _skills.Count + 4;
+    int SwitchAt => _skills.Count + 5;
+    int LoopAt => _skills.Count + 6;
     bool Selling => _skillPick.Selected >= 0 && _skillPick.Selected == SellAt;
     bool Buying => _skillPick.Selected >= 0 && _skillPick.Selected == BuyAt;
     bool Equipping => _skillPick.Selected >= 0 && _skillPick.Selected == EquipAt;
     bool Unequipping => _skillPick.Selected >= 0 && _skillPick.Selected == UnequipAt;
+    bool Doing => _skillPick.Selected >= 0 && _skillPick.Selected == DoAt;
     bool Switching => _skillPick.Selected >= 0 && _skillPick.Selected == SwitchAt;
     /// <summary>Loop until: the steps selected in the list become one step that runs them again until its goal is reached.</summary>
     bool Looping => _skillPick.Selected >= 0 && _skillPick.Selected == LoopAt;
     /// <summary>A step that is not an action: sell, buy, equip, unequip, go to a saved queue.</summary>
-    bool Pseudo => Selling || Buying || Equipping || Unequipping || Switching;
+    bool Pseudo => Selling || Buying || Equipping || Unequipping || Doing || Switching;
     /// <summary>Buy: the shop purchase picked (null: none, or not in this game's shop).</summary>
     GamesByMalcs.Melvor2.Entities.Shop.ShopPurchase? ChosenPurchase =>
         Buying && _game != null && _target.Selected is { Enabled: true } chosen && chosen.Key != "" ? Queue.PurchaseOf(_game, chosen.Value.Id) : null;
@@ -2916,7 +2927,7 @@ public sealed partial class QueueWindow
     void UntilChanged()
     {
         PaintThenEquip();
-        bool selling = Selling, buying = Buying, equipping = Equipping, unequipping = Unequipping, switching = Switching, pseudo = selling || buying || equipping || unequipping || switching;
+        bool selling = Selling, buying = Buying, equipping = Equipping, unequipping = Unequipping, switching = Switching, doing = Doing, pseudo = selling || buying || equipping || unequipping || doing || switching;
         _target.Control.Visible = !selling && !Looping;
         _useNow.Visible = _untilPick.Visible = !pseudo;
         if (Looping) _useNow.Visible = false;
@@ -2954,6 +2965,7 @@ public sealed partial class QueueWindow
                 : tool ? Lang.T("window.toolbelt_keep_tip", "How many to keep in the bank: 0 puts all of them in the toolbelt.")
                 : Lang.T("window.arrows_bolts_javelins_other_stacks", "For arrows, bolts, javelins and other stacks: how many to keep in the bank (0 puts all of them on).\nOther gear is simply put on.");
             _pseudoNote.Text = switching ? Lang.T("window.queue_goes_with_saved_queue", "the queue goes on with this saved queue once every step before it is over (in every lane)")
+                : doing ? Queue.AutoGoal(_target.Selected?.Key ?? "")
                 : unequipping ? (_target.Selected?.Key.StartsWith(ToolKeyPrefix, StringComparison.Ordinal) == true
                     ? Lang.T("window.unequip_toolbelt_note", "takes all of it out of the toolbelt and back to the bank, also while the game is closed")
                     : Lang.T("window.unequip_gear_note", "takes it off and puts it back in the bank while the game is open"))
@@ -3540,6 +3552,12 @@ public sealed partial class QueueWindow
             });
             return;
         }
+        if (Doing)
+        {
+            if (_target.Selected is not { Enabled: true } thing || thing.Key == "") { Say(Lang.T("window.choose_what_do_first", "Choose what to do first.")); return; }
+            Put(new Step { Entity = Step.DoEntity, TargetId = thing.Key, Name = thing.Value.Name, Until = Until.Stops, Lane = NewLane });
+            return;
+        }
         if (Equipping)
         {
             if (_target.Selected is not { Enabled: true } gear || gear.Key == "") { Say(Lang.T("window.choose_what_equip_first", "Choose what to equip first.")); return; }
@@ -3924,6 +3942,7 @@ public sealed partial class QueueWindow
         {
             Step.SellEntity => SellAt,
             Step.BuyEntity => BuyAt,
+            Step.DoEntity => DoAt,
             Step.EquipEntity => EquipAt,
             Step.UnequipEntity => UnequipAt,
             Step.SwitchEntity => SwitchAt,
@@ -3936,12 +3955,12 @@ public sealed partial class QueueWindow
         FillKinds(_untilPick, withStops: true);
         FillOrKinds();
         string wantKey = s.IsFood ? FoodKeyPrefix + s.TargetId : s.IsBait ? BaitKeyPrefix + s.TargetId : s.IsToolbelt || s.IsUnequipToolbelt ? ToolKeyPrefix + s.TargetId
-            : s.IsUnequip || s.IsBuy ? s.TargetId : Catalog.Key(s.TargetId, s.Extra);
+            : s.IsUnequip || s.IsBuy || s.IsDo ? s.TargetId : Catalog.Key(s.TargetId, s.Extra);
         FillTargets(wantKey, suggest: false);
         RefreshBeltKinds();   // (the step's recipe is chosen now: a step that fills the toolbelt can have that as its goal)
         // Equip for an item (or loadout) this game does not have: shown as missing, not swapped for the list's first entry
         // (saving then asks for a choice instead of quietly turning the step into another one).
-        if ((Equipping || Unequipping || Buying) && _target.SelectedKey != wantKey) _target.ShowMissing(wantKey, Lang.F("window.not_game", "{name} (not in this game)", ("name", s.Name)));
+        if ((Equipping || Unequipping || Buying || Doing) && _target.SelectedKey != wantKey) _target.ShowMissing(wantKey, Lang.F("window.not_game", "{name} (not in this game)", ("name", s.Name)));
         string foodNote = "";
         if (s.IsFood)
         {
