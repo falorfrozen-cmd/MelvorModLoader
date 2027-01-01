@@ -290,8 +290,16 @@ public sealed class Step : IGoal
     [JsonIgnore] public bool IsUnequip => Entity == UnequipEntity;
     /// <summary>An Unequip step for a toolbelt item (not gear).</summary>
     [JsonIgnore] public bool IsUnequipToolbelt => IsUnequip && Subject == ToolbeltStack;
+    /// <summary>
+    /// A "do" step (Auto.cs): something the player clicks that is not an action, TargetId "kind:id" (open chests,
+    /// buy a plot, quests, stars, a path, a stance, a spell). Its own entity: an older version skips it as unknown.
+    /// </summary>
+    public const string DoEntity = "ActionQueue:Do";
+    [JsonIgnore] public bool IsDo => Entity == DoEntity;
+    /// <summary>A "do" step that only chooses (a path, a stance, a spell): like an equip, no work that keeps a queue going round.</summary>
+    [JsonIgnore] public bool IsChoice => IsDo && Queue.AutoParts(TargetId).Kind is (Queue.AutoKinds.Path or Queue.AutoKinds.Stance or Queue.AutoKinds.Spell or Queue.AutoKinds.Prayer);
     /// <summary>A step that is not an action: it takes no place, is over at once, and waits for the steps before it.</summary>
-    [JsonIgnore] public bool IsInstant => IsSell || IsBuy || IsEquip || IsUnequip || IsSwitch || IsLoop;
+    [JsonIgnore] public bool IsInstant => IsSell || IsBuy || IsDo || IsEquip || IsUnequip || IsSwitch || IsLoop;
 
     /// <summary>What happened to this step in the current run, in words (not saved).</summary>
     public string State = "";
@@ -339,6 +347,7 @@ public sealed class Step : IGoal
         : IsBuyItem && Extra == BuyCountsToolbelt ? Lang.F("goal.buy_until_have_toolbelt", "until you have {amount:N0} (in the bank and toolbelts)", ("amount", Amount))
         : IsBuyItem ? Lang.F("goal.buy_until_holds", "until the bank holds {amount:N0}", ("amount", Amount))
         : IsBuy ? Lang.T("goal.buy_upgrade", "buy the upgrade")
+        : IsDo ? Queue.AutoGoal(TargetId)
         : IsSwitch ? GoOnText()
         : IsUnequipToolbelt ? Lang.F("goal.unequip_toolbelt", "take it out of the {skill} toolbelt", ("skill", SubjectName != "" ? SubjectName : Extra))
         : IsUnequip ? Lang.T("goal.unequip_gear", "take it off")
@@ -622,7 +631,7 @@ public static partial class Queue
     /// A step that counts as real work when the queue looks at what a round did: not an equip or an unequip (0.22.0: with
     /// both in one queue, "put it on, take it off" would otherwise keep a queue that goes round busy for ever).
     /// </summary>
-    static bool Worked(Step s) => s.Ran && !s.IsEquip && !s.IsUnequip && (!s.IsLoop || s.LoopWorked);   // (a loop: whether its steps did)
+    static bool Worked(Step s) => s.Ran && !s.IsEquip && !s.IsUnequip && !s.IsChoice && (!s.IsLoop || s.LoopWorked);   // (a loop: whether its steps did)
     /// <summary>A step whose action runs now (a running loop is not one: its steps are).</summary>
     internal static bool AtWork(Step s) => s.Run == RunState.Running && !s.IsLoop;
     /// <summary>True while an Unequip puts things back in the bank or a buy step buys (0.27.0): that is not something
@@ -2028,6 +2037,7 @@ public static partial class Queue
             if (step.IsLoop) return (step.Inner ?? new List<Step>()).All(inner => Knows(game, inner));
             if (step.IsSell) return ItemOf(game, step.TargetId) != null;
             if (step.IsBuy) return PurchaseOf(game, step.TargetId) != null;   // (0.27.0)
+            if (step.IsDo) return KnowsAuto(game, step);
             if (step.IsSwitch) return true;   // (a name: checked when its turn comes)
             // food for a skill: the food, and a skill of this game that eats; "until the food runs out": a skill that eats
             if (step.IsFood) return ItemOf(game, step.TargetId) is { } food && food.Capabilities.TryGet<FoodCapability>(out _) && FoodSlot(game, step.Extra) != null;
@@ -2884,6 +2894,7 @@ public static partial class Queue
     {
         if (step.IsSell) { Sell(game, step); return; }
         if (step.IsBuy) { Buy(game, step); return; }
+        if (step.IsDo) { Do(game, step); return; }
         if (step.IsEquip) { Equip(game, step); return; }
         if (step.IsUnequip) { Unequip(game, step); return; }
         if (step.IsSwitch || step.IsLoop) { SwitchTo(game, step); return; }
