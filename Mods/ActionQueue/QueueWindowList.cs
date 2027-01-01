@@ -730,13 +730,14 @@ public sealed partial class QueueWindow
     Texture2D? IconOf(Step step)
     {
         if (_game == null || step.IsSwitch || step.IsLoop) return null;
-        string key = step.IsBuy ? "buy|" + step.TargetId : step.IsSell || step.IsEquip || step.IsUnequip ? "item|" + step.TargetId : "skill|" + step.Entity;
+        string key = step.IsDo ? "do|" + step.TargetId : step.IsBuy ? "buy|" + step.TargetId : step.IsSell || step.IsEquip || step.IsUnequip ? "item|" + step.TargetId : "skill|" + step.Entity;
         if (_icons.TryGetValue(key, out Texture2D? known)) return known;
         Texture2D? icon = null;
         try
         {
             // a purchase: the item it gives, or the shop's own picture of it (an upgrade)
-            if (step.IsBuy)
+            if (step.IsDo) icon = AutoIcon(_game, step);
+            else if (step.IsBuy)
                 icon = Queue.PurchaseOf(_game, step.TargetId) is { } ware ? Queue.ProvidedItem(ware)?.Item.Icon ?? ware.Icon : null;
             else if (step.IsSell || step.IsEquip || step.IsUnequip)
                 icon = _game.Data.GetDataRegistryOutput<Item>().GetAllObjects().FirstOrDefault(i => i.Id == step.TargetId)?.Icon;
