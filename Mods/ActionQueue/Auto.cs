@@ -190,7 +190,7 @@ public static partial class Queue
         QuestsComponent quests = EntityOf<QuestsEntity>(game)!.Quests;
         int did = 0;
         string why = "";
-        bool open = false;
+        bool open = false, full = false;
         foreach (ActiveQuest quest in quests.ActiveQuests.Values.Where(q => id == "*" || q.Data.Id == id).ToList())
         {
             if (quest.State == QuestState.Claimed) continue;
@@ -203,8 +203,10 @@ public static partial class Queue
                 did += now;
             }
             if (quest.State != QuestState.Claimed) open = true;
+            if (quest.State == QuestState.Completed) full = true;   // (only a reward there is no room for is left behind)
         }
-        if (did > 0)
+        if (did == 0 && full) End(step, StepStatus.Skipped, Lang.T("auto.skipped_bank_full", "skipped: the bank is full"));
+        else if (did > 0)
             AutoDone(step, open ? Lang.T("auto.done_quest_part", "done: handed in what there was, the quest is still open") : Lang.T("auto.done_quest", "done: quest finished"));
         else if (open) End(step, StepStatus.Skipped, Lang.T("auto.skipped_quest_open", "skipped: the quest still needs something"));
         else if (why != "" && id != "*") AutoSkip(step, why);
