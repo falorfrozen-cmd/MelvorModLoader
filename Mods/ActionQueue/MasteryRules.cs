@@ -42,7 +42,7 @@ public static class MasteryRules
             switch (goal)
             {
                 case CutTreeGoal g: return Is(t, g.Recipe) ? 1 : null;
-                case DamageTreeGoal: return t.Health > 0 ? t.Health : null;
+                case DamageTreeGoal g: return t.Health > 0 && Is(t, g.Recipe) ? t.Health : null;
                 case MineRockGoal g: return t.Data is MiningRecipe && Is(t, g.Recipe) && Has(t, "Category", g.Category) ? 1 : null;
                 case EarlyBreakGoal g: return t.Data is MiningRecipe && Is(t, g.Recipe) ? 0 : null;
                 case FishRecipeGoal g: return Is(t, g.Recipe) ? t.Success : null;
@@ -53,16 +53,16 @@ public static class MasteryRules
                 case CreateRecipeGoal g:
                     return Is(t, g.Recipe) && Has(t, "Category", g.Category) && Has(t, "Subcategory", g.Subcategory)
                         ? g.UseOutputQuantity ? Made(t) : 1 : null;
-                case CreateRecipeGoalCategoryGoal g: return Has(t, "GoalCategories", g.GoalCategory) ? 1 : null;
+                case CreateRecipeGoalCategoryGoal g: return Has(t, "GoalCategories", g.GoalCategory) ? Made(t) : null;
                 case CompleteStepGoal g:
                     return Is(t, g.Recipe) && Has(t, "Category", g.Category) && Has(t, "Subcategory", g.Subcategory) ? t.Steps : null;
                 case BrewPotionCategoryGoal g: return Has(t, "Category", g.Category) && Has(t, "Potency", g.Potency) ? Made(t) : null;
                 case BrewPotionGroupGoal g: return Has(t, "PotionGroup", g.PotionGroup) && Has(t, "Potency", g.Potency) ? Made(t) : null;
-                case PickpocketTargetTypeGoal g: return Has(t, "RecipeType", g.TargetType) && Has(t, "Category", g.Location) ? t.Success : null;
+                case PickpocketTargetTypeGoal g: return Has(t, "RecipeType", g.TargetType) && Has(t, "Category", g.Location) ? t.Success / t.Stages : null;
                 case TrapAnimalLocationGoal g: return Has(t, "Location", g.Location) ? t.Success : null;
                 case TrapAnimalGoal g:
                     return t.Data is HuntingAnimal animal && Is(t, g.Animal) && HasSpecies(animal, g.Species) && (!g.UsingBait || t.Bait != null)
-                        ? g.Species == null ? t.Success : 0 : null;
+                        ? g.Species != null ? 0 : g.WithoutFail ? t.Success * t.Success : t.Success : null;
                 case GainItemValueGoal g:
                     double value = t.Drops.Where(d => d.Product && d.Item.SellsFor is { } worth && worth.Currency == g.Currency && (g.Item == null || d.Item == g.Item))
                         .Sum(d => d.PerAction * d.Item.SellsFor!.Quantity);
@@ -93,6 +93,12 @@ public static class MasteryRules
 
     /// <summary>True when the task counts with the animal's bait on.</summary>
     public static bool NeedsBait(Mastery.Task task) => task.Data.Goal is TrapAnimalGoal { UsingBait: true };
+
+    /// <summary>
+    /// True when only an animal caught at the first try counts. One that got away has to be caught before the next one
+    /// comes, so a count takes 1/chance animals with 1/chance tries each.
+    /// </summary>
+    public static bool FirstTryOnly(Mastery.Task task) => task.Data.Goal is TrapAnimalGoal { WithoutFail: true };
 
     /// <summary>Why no step can be planned for a task that no action was found for.</summary>
     public static string WhyNot(Mastery.Task task)

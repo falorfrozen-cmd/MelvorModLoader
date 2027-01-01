@@ -73,7 +73,9 @@ public static class MasteryPlanner
             return plan;
         }
         List<Step> before = (queued ?? Queue.Steps).ToList();
-        MasteryForecast ahead = Ahead(game, before);
+        var ahead = new MasteryForecast(game);
+        // (one with an "only if" may be skipped: not counted)
+        foreach (Step step in before.Where(s => s.Until == Until.Mastery && s.If == null && !Planner.IsOver(s))) ahead.Add(step);
         double left = MasteryRules.Left(task, way.At.Entity);
         plan.Left = Math.Max(0, left - ahead.Of(task));
         if (ahead.Has(task) || left > 0 && plan.Left <= 0)
@@ -87,17 +89,8 @@ public static class MasteryPlanner
 
         List<(Item Item, int Quantity)> costs = Costs(task, way);
         if (costs.Count > 0 && plan.Actions > 0)
-            plan.Materials = Planner.Compute(game, null!, 0, before, everything: everything, basket: costs.Select(c => (c.Item, c.Quantity * plan.Actions)).ToList());
+            plan.Materials = Planner.Compute(game, null!, 0, before, everything: everything, basket: costs.Select(c => (c.Item, c.Quantity * plan.Actions)).ToList(), forecast: ahead.Restart());
         return plan;
-    }
-
-    /// <summary>What the queued mastery steps still to come will do for other tasks. One with an "only if" may be skipped: not counted.</summary>
-    static MasteryForecast Ahead(Game game, List<Step> queued)
-    {
-        var steps = queued.Where(s => s.Until == Until.Mastery && s.If == null && !Planner.IsOver(s)).ToList();
-        var ahead = new MasteryForecast(game, steps.Count > 0 ? Planner.Makers(game) : new());
-        foreach (Step step in steps) ahead.Add(step);
-        return ahead;
     }
 
     /// <summary>What one action of this way uses up, the bait included when the task asks for it.</summary>
@@ -113,7 +106,13 @@ public static class MasteryPlanner
     {
         if (left <= 0 || way.PerAction <= 0) return 0;
         double average = left / way.PerAction;
-        if (MasteryRules.Uncertain(task, way.At)) average = average * 1.1 + 2 * Math.Sqrt(average);
+        if (MasteryRules.Uncertain(task, way.At))
+        {
+            // Three times the spread, like the planner's own margin for a chance: short only about 1 time in 100.
+            double chance = Math.Max(0.01, way.At.Success);
+            double spread = MasteryRules.FirstTryOnly(task) ? average * (1 - chance) * (1 + 3 * chance) / (chance * chance) : average * (1 - chance) / chance;
+            average += Math.Max(average * 0.1 + 2 * Math.Sqrt(average), 3 * Math.Sqrt(spread));
+        }
         return (long)Math.Ceiling(average - 1e-9);
     }
 

@@ -251,15 +251,15 @@ public static class Planner
     /// recipe can be foreseen; they add their product and take away what it costs. Without this, two plans that
     /// need the same ore would both count the same ore.
     /// </summary>
-    static Dictionary<Item, long> StockAfterQueue(Game game, Dictionary<Item, List<Maker>> makers, IEnumerable<Step> queued)
+    static Dictionary<Item, long> StockAfterQueue(Game game, MasteryForecast mastery, IEnumerable<Step> queued)
     {
+        Dictionary<Item, List<Maker>> makers = mastery.Makers;
         var stock = new Dictionary<Item, long>();
         BankEntity? bank = Bank(game);
         long Now(Item item) => stock.TryGetValue(item, out long n) ? n : bank?.Inventory.GetQuantity(item) ?? 0;
 
         var byId = makers.Keys.Concat(makers.Values.SelectMany(l => l).SelectMany(m => m.Costs).Select(c => c.Item))
             .Distinct().ToDictionary(i => i.Id);
-        var mastery = new MasteryForecast(game, makers);
         foreach (Step step in queued)
         {
             // A step with an "only if" (0.19.0) counts only when it would be taken by what the bank holds by its turn, as
@@ -398,12 +398,14 @@ public static class Planner
     /// amount (a queue that starts over makes one round's worth each time, without leftovers piling up).
     /// </summary>
     public static PlanResult Compute(Game game, Item item, long own, IEnumerable<Step>? queued = null, bool more = false, bool everything = false,
-        IReadOnlyList<(Item Item, long Quantity)>? basket = null)
+        IReadOnlyList<(Item Item, long Quantity)>? basket = null, MasteryForecast? forecast = null)
     {
         // With a basket (the mastery planner) several items are wanted at once, and there is no single <paramref name="item"/>.
         var result = new PlanResult { Item = item, Own = own, Asked = own, More = more, Everything = everything };
-        Dictionary<Item, List<Maker>> makers = Makers(game);
-        Dictionary<Item, long> stock = everything ? new Dictionary<Item, long>() : StockAfterQueue(game, makers, queued ?? Queue.Steps);
+        // (the mastery planner passes on what it has read from the game already)
+        forecast ??= new MasteryForecast(game);
+        Dictionary<Item, List<Maker>> makers = forecast.Makers;
+        Dictionary<Item, long> stock = everything ? new Dictionary<Item, long>() : StockAfterQueue(game, forecast, queued ?? Queue.Steps);
         var problems = new Dictionary<Maker, string>();
         var chosen = new Dictionary<Item, Maker?>();
         var choosing = new HashSet<Item>();          // a recipe loop leads back here: that way is not taken

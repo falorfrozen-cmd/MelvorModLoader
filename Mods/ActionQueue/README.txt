@@ -244,6 +244,8 @@ Unticked, what the bank holds is used and only what is missing is made.
     completes is not planned a second time.
   - Where chance has a say (a rare find, a fish that gets away, a trap that fails) the materials
     are for a little more than the average. With bad luck they can still run out: plan it again.
+    "Trap 5 ... without failing" counts only animals caught at the first try, so it plans many
+    more traps.
   - "how many cannot be told" means the game does not say how often it happens. The step runs until
     the task is complete, and you bring the materials.
   - With "Repeat the queue" on, the materials are gathered again each round, also when the task is

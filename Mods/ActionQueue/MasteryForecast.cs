@@ -10,19 +10,21 @@ namespace ActionQueue;
 /// Follows queued "until the mastery task is complete" steps in the order they run: what each will use up, and how far
 /// they get other tasks. The 250 armour pieces of one task count for the next one's 1,000 too, so only 750 are left.
 /// </summary>
-sealed class MasteryForecast
+public sealed class MasteryForecast
 {
     readonly Game _game;
-    readonly Dictionary<Item, List<Maker>> _makers;
-    /// <summary>What each skill can do, read once per forecast.</summary>
-    readonly Dictionary<string, List<MasteryTarget>> _targets = new();
+    Dictionary<Item, List<Maker>>? _makers;
+    /// <summary>What each skill can do, read once.</summary>
+    Dictionary<string, List<MasteryTarget>> _targets = new();
     readonly List<(Mastery.Task Task, MasteryTarget Target, double Actions)> _ahead = new();
 
-    public MasteryForecast(Game game, Dictionary<Item, List<Maker>> makers)
-    {
-        _game = game;
-        _makers = makers;
-    }
+    public MasteryForecast(Game game) => _game = game;
+
+    /// <summary>What makes what, read when it is first asked for.</summary>
+    public Dictionary<Item, List<Maker>> Makers => _makers ??= Planner.Makers(_game);
+
+    /// <summary>A forecast without steps that keeps what was read from the game: reading it again would take most of the time.</summary>
+    public MasteryForecast Restart() => new(_game) { _makers = _makers, _targets = _targets };
 
     /// <summary>The next queued mastery step; returns the items it uses up, as far as it can be told.</summary>
     public List<(Item Item, long Amount)> Add(Step step)
@@ -30,7 +32,7 @@ sealed class MasteryForecast
         var used = new List<(Item, long)>();
         if (step.Until != Until.Mastery || Mastery.Find(step.Subject) is not { Done: false } task) return used;
         if (!_targets.TryGetValue(step.Entity, out List<MasteryTarget>? targets))
-            _targets[step.Entity] = targets = MasteryTargetReader.Read(_game, _makers, step.Entity);
+            _targets[step.Entity] = targets = MasteryTargetReader.Read(_game, Makers, step.Entity);
         MasteryTarget? target = targets.FirstOrDefault(t => t.Target.Id == step.TargetId);
         if (target == null || MasteryRules.PerAction(task, target) is not { } per) return used;
 

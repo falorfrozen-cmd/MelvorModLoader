@@ -22,6 +22,9 @@ public sealed class MasteryTarget
     public double Seconds;
     /// <summary>The chance that an action counts: a successful cook or theft, a fish caught, an animal trapped.</summary>
     public double Success = 1;
+    /// <summary>The successful actions it takes until one counts: a heist's stages (1 for everything else).</summary>
+    public double Stages = 1;
+    /// <summary>The XP of one action on average: a burnt dish, an escaped animal or an unfinished heist gives none.</summary>
     public double Xp;
     /// <summary>The level of its own skill it needs (0: none).</summary>
     public int Level;

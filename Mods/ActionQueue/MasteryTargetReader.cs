@@ -137,6 +137,9 @@ public static class MasteryTargetReader
                 {
                     MasteryTarget t = New(recipe.Id, recipe.DisplayName.Text, recipe);
                     t.Success = Chance(active.Stats.SuccessChance.Value);
+                    // (a skipped stage counts as done: on average that is so many stages fewer to do)
+                    t.Stages = Math.Max(1, active.Stats.MaxStages.Value / (1 + Chance(active.Stats.SkipStageChance.Total.Value)));
+                    t.Xp *= t.Success / t.Stages;
                     t.Seconds = active.Stats.Interval.Value / 1000.0;
                     Loot(t, recipe.CommonDropTable?.Items.Select(d => (d.Item, (d.MinQuantity + d.MaxQuantity) / 2.0, (double)d.Weight)), t.Success * Chance(active.Stats.CommonLootChance.Value));
                     Loot(t, recipe.RareDropTable?.Items.Select(d => (d.Item, (d.MinQuantity + d.MaxQuantity) / 2.0, (double)d.Weight)), t.Success * Chance(active.Stats.RareLootChance.Value));
@@ -182,6 +185,7 @@ public static class MasteryTargetReader
                     double catches = 1;
                     try { catches = Math.Clamp(animal.Stats.TrappingSuccessChance.Value, 0.01, 1); } catch (Exception) { }
                     t.Success = catches;
+                    t.Xp *= catches;
                     bool first = true;
                     foreach (var p in animal.Animal.Products)
                     {
@@ -215,6 +219,7 @@ public static class MasteryTargetReader
             ICraftingActionStats stats = active.Stats;
             MasteryTarget t = New(recipe.Id, recipe.DisplayName.Text, recipe);
             t.Success = Chance(success(active));
+            t.Xp *= t.Success;
             t.Steps = Math.Max(1, steps(active));
             if (stats.Product != null)
                 t.Drops.Add(new MasteryDrop(stats.Product.Value.Item, stats.Product.Value.Quantity * t.Success, true, t.Success >= 1));
