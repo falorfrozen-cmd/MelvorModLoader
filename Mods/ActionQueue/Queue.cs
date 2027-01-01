@@ -2032,6 +2032,7 @@ public static partial class Queue
             // food for a skill: the food, and a skill of this game that eats; "until the food runs out": a skill that eats
             if (step.IsFood) return ItemOf(game, step.TargetId) is { } food && food.Capabilities.TryGet<FoodCapability>(out _) && FoodSlot(game, step.Extra) != null;
             if (Goals(step).Any(g => g.Until == Until.FoodRunsOut) && FoodSlot(game, step.Entity) == null) return false;
+            if (Goals(step).Any(g => g.Until == Until.PrayerLeft) && Targets.Find(game, step.Entity) is not CombatActionComponent) return false;   // only a fight uses up Prayer Points
             // bait for a skill (0.21.0): the bait, and a skill of this game that fishes with it
             if (step.IsBait) return ItemOf(game, step.TargetId) is { } bait && BaitSlot(game, step.Extra) is { } box && box.BaitItems.Contains(bait);
             // toolbelt (0.17.0): an item a toolbelt of this game has a slot for (for the Equip step and for the goal)
@@ -2929,6 +2930,12 @@ public static partial class Queue
         if (step.Until == Until.FoodRunsOut && FoodSlot(game, step.Entity) == null)
         {
             End(step, StepStatus.Skipped, Lang.F("queue.skipped_has_no_food_run", "skipped: {skill} has no food to run out of", ("skill", action.Entity.DisplayName.Text)));
+            return;
+        }
+        // "Until only N Prayer Points are left" for a step that is not a fight (a code made by hand): never reached.
+        if (step.Until == Until.PrayerLeft && action is not CombatActionComponent)
+        {
+            End(step, StepStatus.Skipped, Lang.F("queue.skipped_uses_no_prayer_points", "skipped: {skill} uses up no Prayer Points", ("skill", action.Entity.DisplayName.Text)));
             return;
         }
         // "Until the toolbelt holds N" on a plain step: only for what the step itself puts in the toolbelt as it makes it
