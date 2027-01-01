@@ -32,6 +32,7 @@ public static partial class Queue
         public const string Path = "path";            // agility course / path
         public const string Stance = "stance";        // weapon type / attack stance
         public const string Spell = "spell";          // magic spell
+        public const string Gear = "gear";            // "*": the best armour and jewellery there is in the bank
         public const string Stars = "stars";          // constellation, or constellation / node
     }
 
@@ -74,6 +75,7 @@ public static partial class Queue
                 case AutoKinds.Stance:
                     return game.Data.GetDataRegistryOutput<WeaponType>().GetAllObjects().FirstOrDefault(w => w.Id == id)?.Stances.Any(s => s.Id == part) == true;
                 case AutoKinds.Spell: return EntityOf<CombatEntity>(game)?.MagicSpells.ActiveSpells.Keys.Any(s => s.Id == id) == true;
+                case AutoKinds.Gear: return id == "*" && EntityOf<CombatEntity>(game) != null;
                 case AutoKinds.Stars:
                     return EntityOf<AstrologyEntity>(game)?.Action.ActiveConstellations.Keys.FirstOrDefault(c => c.Id == id) is { } stars
                         && (part == "" || stars.MinorNodes.Concat(stars.MajorNodes).Any(n => n.Id == part));
@@ -92,6 +94,7 @@ public static partial class Queue
         AutoKinds.Path => Lang.T("auto.goal.path", "choose this path"),
         AutoKinds.Stance => Lang.T("auto.goal.stance", "fight in this stance"),
         AutoKinds.Spell => Lang.T("auto.goal.spell", "cast this spell"),
+        AutoKinds.Gear => Lang.T("auto.goal.gear", "wear the best there is in the bank"),
         AutoKinds.Stars => Lang.T("auto.goal.stars", "unlock what can be unlocked"),
         _ => "",
     };
@@ -119,6 +122,7 @@ public static partial class Queue
                 case AutoKinds.Path: DoPath(game, step, id, part); break;
                 case AutoKinds.Stance: DoStance(game, step, id, part); break;
                 case AutoKinds.Spell: DoSpell(game, step, id); break;
+                case AutoKinds.Gear: DoGear(game, step); break;
                 case AutoKinds.Stars: DoStars(game, step, id, part); break;
             }
         }
@@ -260,6 +264,94 @@ public static partial class Queue
         if (!spells.AvailableElements.Contains(spell.Element)) { AutoSkip(step, Lang.T("auto.needs_element", "the weapon that is worn cannot cast this element")); return; }
         spells.SelectSpell(spell);
         AutoChosen(step);
+    }
+
+    /// <summary>
+    /// Puts on the best armour and jewellery there is in the bank, a slot at a time. The weapon is only changed for a stronger
+    /// one of the same kind (the kind decides which skill is trained), and nothing else goes on that would take it off.
+    /// </summary>
+    static void DoGear(Game game, Step step)
+    {
+        CombatEntity combat = EntityOf<CombatEntity>(game)!;
+        if (Bank(game) is not { } bank) { AutoAlready(step); return; }
+        EquipmentCapability weapon = combat.Equipment.CurrentWeapon.Equipment;
+        string style = new[] { "Melee", "Ranged", "Magic" }.MaxBy(s => AttackOf(weapon, s))!;
+        var worn = new List<string>();
+        if (BetterWeapon(combat, bank) is { } stronger)
+        {
+            combat.ItemEquipping.EquipItem(stronger, 1, combat.Equipment.GetAvailableSlotsForItem(stronger)[0].Slot.Slot);
+            if (combat.Equipment.IsItemEquipped(stronger)) worn.Add(stronger.DisplayName.GetPluralText(1));
+        }
+        var tried = new HashSet<Item>();
+        while (worn.Count < 40)
+        {
+            Item? best = null; EquipmentSlot? where = null; double gain = 0;
+            foreach (Item item in bank.Inventory.Stacks.Where(s => s.Quantity > 0 && !s.IsLocked).Select(s => s.Item).Distinct())
+            {
+                if (tried.Contains(item) || !item.Capabilities.TryGet<EquipmentCapability>(out EquipmentCapability? gear) || gear.CanEquipQuantity || gear.ConsumesOn is { Count: > 0 }) continue;
+                if (!GearSlots.Contains(gear.Type.LocalId) || !gear.Requirements.AreMet || combat.Equipment.IsItemEquipped(item)) continue;
+                double worth = GearWorth(gear, style);
+                foreach (AvailableEquipmentSlot place in combat.Equipment.GetAvailableSlotsForItem(item))
+                {
+                    if (!Met(place.Slot.Slot.UnlockRequirements) || place.Replaces.Any(r => r.Slot != place.Slot.Slot)) continue;   // (a place still locked, such as the second ring, is none)
+                    double better;
+                    if (place.Slot.IsEmpty) better = 1000 + worth;
+                    else
+                    {
+                        EquipmentCapability now = place.Slot.Equipped!.Equipment;
+                        if (now.Bonuses != null && gear.Bonuses == null) continue;   // (what a special effect is worth cannot be told from the numbers)
+                        better = worth - GearWorth(now, style);
+                    }
+                    if (worth >= 0 && better > gain + 0.001) (best, where, gain) = (item, place.Slot.Slot, better);
+                }
+            }
+            if (best == null || where == null) break;
+            tried.Add(best);
+            combat.ItemEquipping.EquipItem(best, 1, where);
+            if (combat.Equipment.IsItemEquipped(best)) worn.Add(best.DisplayName.GetPluralText(1));
+        }
+        if (worn.Count == 0) { AutoAlready(step); return; }
+        step.Ran = true; s_ranThisRound = true;
+        End(step, StepStatus.Done, Lang.F("auto.done_gear", "done: now wearing {items}", ("items", string.Join(", ", worn))));
+    }
+
+    /// <summary>The strongest weapon in the bank of the same kind as the one worn (kind, damage, ammo, elements and slots), or null when none is stronger.</summary>
+    static Item? BetterWeapon(CombatEntity combat, BankEntity bank)
+    {
+        var now = combat.Equipment.CurrentWeapon;
+        static string Slots(EquipmentCapability g) => string.Join(",", (g.OccupiesSlots ?? Enumerable.Empty<EquipmentSlot>()).Select(s => s.Id).OrderBy(s => s));
+        static double Power(EquipmentCapability g) => g.Stats.PowerRatings.Sum(p => (double)p.Value);
+        Item? best = null; double most = Power(now.Equipment);
+        foreach (Item item in bank.Inventory.Stacks.Where(s => s.Quantity > 0 && !s.IsLocked).Select(s => s.Item).Distinct())
+        {
+            if (!item.Capabilities.TryGet<WeaponCapability>(out WeaponCapability? weapon) || !item.Capabilities.TryGet<EquipmentCapability>(out EquipmentCapability? gear)) continue;
+            if (gear.CanEquipQuantity || gear.ConsumesOn is { Count: > 0 } || !gear.Requirements.AreMet) continue;
+            if (weapon.Type != now.Weapon.Type || weapon.DamageType != now.Weapon.DamageType || weapon.RequiredAmmoType != now.Weapon.RequiredAmmoType) continue;
+            if (!now.Weapon.Elements.All(weapon.Elements.Contains) || Slots(gear) != Slots(now.Equipment) || Power(gear) <= most) continue;
+            (best, most) = (item, Power(gear));
+        }
+        return best;
+    }
+
+    static readonly HashSet<string> GearSlots = new() { "Helmet", "Torso", "Legs", "Boots", "Gloves", "Offhand", "Ring", "Amulet", "Cape" };
+
+    static readonly Dictionary<string, string[]> StyleAttacks = new()
+    {
+        ["Melee"] = new[] { "StabAttackBonus", "SlashAttackBonus", "CrushAttackBonus", "BlockAttackBonus" },
+        ["Ranged"] = new[] { "AccurateAttackBonus", "PowerfulAttackBonus", "LongRangeAttackBonus" },
+        ["Magic"] = new[] { "OffensiveAttackBonus", "DefensiveAttackBonus" },
+    };
+
+    static double StatOf(EquipmentCapability gear, string stat) => gear.Stats.Stats.Where(s => s.Stat.LocalId == stat).Sum(s => s.Value);
+
+    static double AttackOf(EquipmentCapability gear, string style) => StyleAttacks[style].Average(s => StatOf(gear, s));
+
+    /// <summary>How good a piece is for a fighting style: accuracy, damage (counted three times) and half of its average defence.</summary>
+    static double GearWorth(EquipmentCapability gear, string style)
+    {
+        double damage = style switch { "Ranged" => StatOf(gear, "RangedStrengthBonus"), "Magic" => 100 * StatOf(gear, "MagicDamageBonus"), _ => StatOf(gear, "MeleeStrengthBonus") };
+        double defence = StyleAttacks.Values.SelectMany(a => a).Average(a => StatOf(gear, a.Replace("AttackBonus", "DefenceBonus")));
+        return AttackOf(gear, style) + 3 * damage + defence / 2;
     }
 
     static void DoStars(Game game, Step step, string id, string part)

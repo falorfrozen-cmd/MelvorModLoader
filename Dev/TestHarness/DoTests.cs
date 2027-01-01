@@ -80,6 +80,11 @@ static partial class Tests
         state = Do("spell:" + spell.Id);
         Check("spell: chosen, or the weapon cannot cast it", castable ? Done(state) && combat.MagicSpells.SelectedSpell?.Data == spell : Skipped(state), $"{spell.Id}, castable {castable}: '{state}'");
 
+        // ---- gear: two rounds end, and a better ring goes on although the second ring place is locked
+        state = Do("gear:*");
+        string second = Do("gear:*");
+        Check("gear: puts something on, and a second time there is nothing to do", state.Contains("wearing") && !second.Contains("wearing") && Done(second), $"'{state}' / '{second}'");
+
         // ---- stars
         ActiveAstrologyConstellation stars = Entity<AstrologyEntity>().Action.ActiveConstellations.Values.First();
         state = Do("stars:" + stars.Constellation.Id);

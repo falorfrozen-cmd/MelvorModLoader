@@ -328,13 +328,15 @@ a click in the game, not an action. Pick one of these:
   - Buy a farming plot: the next plot of that kind.
   - Quest: accepts it, hands in what it asks for and takes the reward; one quest or all.
   - Agility path, Attack stance, Spell, and Unlock stars.
+  - Wear: puts on the best armour and jewellery in the bank for the way you fight. The weapon
+    is only changed for a stronger one of the same kind. Locked items are left alone.
 
 Good to know:
   - Each one goes through the game's own functions, with their costs and requirements. What
     is not possible yet is skipped, and the step says why.
   - Each one is done once, when the queue comes to it. In a queue that goes round it is done
     again in each round.
-  - A path, a stance or a spell is a choice, not work: a queue that holds only such steps does
+  - A path, a stance, a spell or what to wear is a choice, not work: a queue that holds only such steps does
     not go round again.
 
 

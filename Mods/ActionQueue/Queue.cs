@@ -297,7 +297,7 @@ public sealed class Step : IGoal
     public const string DoEntity = "ActionQueue:Do";
     [JsonIgnore] public bool IsDo => Entity == DoEntity;
     /// <summary>A "do" step that only chooses (a path, a stance, a spell): like an equip, no work that keeps a queue going round.</summary>
-    [JsonIgnore] public bool IsChoice => IsDo && Queue.AutoParts(TargetId).Kind is (Queue.AutoKinds.Path or Queue.AutoKinds.Stance or Queue.AutoKinds.Spell);
+    [JsonIgnore] public bool IsChoice => IsDo && Queue.AutoParts(TargetId).Kind is (Queue.AutoKinds.Path or Queue.AutoKinds.Stance or Queue.AutoKinds.Spell or Queue.AutoKinds.Gear);
     /// <summary>A step that is not an action: it takes no place, is over at once, and waits for the steps before it.</summary>
     [JsonIgnore] public bool IsInstant => IsSell || IsBuy || IsDo || IsEquip || IsUnequip || IsSwitch || IsLoop;
 

@@ -76,6 +76,7 @@ public sealed partial class QueueWindow
         Part(() =>
         {
             if (Queue.EntityOf<CombatEntity>(game) is not { } combat) return;
+            Add(Lang.T("auto.group.gear", "Wear"), Queue.AutoKinds.Gear, "*", Lang.T("auto.best_gear", "The best gear in the bank"), "", combat.Icon);
             foreach (var s in combat.MagicSpells.ActiveSpells.Keys) Add(spell, Queue.AutoKinds.Spell, s.Id, s.DisplayName.Text, "", s.Icon, "", s.UnlockRequirements);
         });
         Part(() =>
@@ -103,6 +104,7 @@ public sealed partial class QueueWindow
             Queue.AutoKinds.Path => Queue.EntityOf<AgilityEntity>(game)?.Action.Courses.Values.FirstOrDefault(c => c.Course.Id == id)?.Course.Icon,
             Queue.AutoKinds.Stance => game.Data.GetDataRegistryOutput<WeaponType>().GetAllObjects().FirstOrDefault(w => w.Id == id)?.Stances.FirstOrDefault(s => s.Id == part)?.Icon,
             Queue.AutoKinds.Spell => Queue.EntityOf<CombatEntity>(game)?.MagicSpells.ActiveSpells.Keys.FirstOrDefault(s => s.Id == id)?.Icon,
+            Queue.AutoKinds.Gear => Queue.EntityOf<CombatEntity>(game)?.Icon,
             Queue.AutoKinds.Stars => Queue.EntityOf<AstrologyEntity>(game)?.Action.ActiveConstellations.Keys.FirstOrDefault(c => c.Id == id)?.Icon,
             _ => null,
         };
