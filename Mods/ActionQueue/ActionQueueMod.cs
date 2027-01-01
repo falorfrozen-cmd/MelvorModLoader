@@ -82,7 +82,7 @@ public class ActionQueueMod : IMod
             if (_lastTick == 0 || now - _lastTick > 3000) Queue.HoldIdle();
             double seconds = _lastTick == 0 ? 0.5 : (now - _lastTick) / 1000.0;
             _lastTick = now;
-            if (_game != null) Queue.Tick(_game, System.Math.Min(seconds, 5));
+            if (_game != null) { Queue.Tick(_game, System.Math.Min(seconds, 5)); Queue.Tend(_game, System.Math.Min(seconds, 5)); }
             UpdateChip();
         }
 

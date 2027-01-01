@@ -97,6 +97,7 @@ columns' widths; a double-click on one puts the normal widths back. All of it is
   A step can also sell, buy, equip, take something off, or go on with a saved queue: choose
   "Sell from the bank", "Buy from the shop", "Equip", "Unequip" or "Go to a saved queue" at
   the end of the skill list (see SELLING, BUYING, EQUIP, UNEQUIP and GO TO A SAVED QUEUE).
+  "Do (open, plant, quests, stars...)" is there too: see DO.
   Steps in the list can be grouped into one "Loop until" step (see LOOP UNTIL).
 While the queue runs, one line at the top of the screen shows the current step.
 The list's Time column shows how long a running step has been at it, and how long a finished
@@ -310,6 +311,29 @@ shows that rank instead of its price) and can still be queued for later.
   - It only buys while the game is open: a Buy step that comes up while the game computes
     the time you were away waits for the game.
 
+
+DO
+--
+Choose "Do (open, plant, quests, stars...)" at the end of the skill list for things that are
+a click in the game, not an action. Pick one of these:
+
+  - Open: opens all of an item you have (chests, bird nests, seed packs).
+  - Plant and tend: plants a crop on every plot you own of its kind, and buys the first plot
+    if you have none. From then on it harvests, composts, waters and replants beside the
+    queue. "The best there are seeds for" chooses the crop anew each time.
+  - Stop tending, and Buy a farming plot.
+  - Keep animals: buys land and the first enclosure if needed, then animals until it is full
+    or the money runs out. It turns on the game's "buy again" box for that animal. From then
+    on it pets the animals and repairs enclosures beside the queue.
+  - Improve enclosures: the next tier of the enclosures that hold that animal.
+  - Quest: accepts it, hands in what it asks for and takes the reward; one quest or all.
+  - Agility path, Attack stance, Spell, and Unlock stars.
+
+Good to know:
+  - Each one goes through the game's own functions, with their costs and requirements. What
+    is not possible yet is skipped, and the step says why.
+  - Tending goes on while the queue is paused, but only while the game is open.
+  - In a share code, a crop can also be planted once on one plot: "farm:<recipe>/<plot number>".
 
 EQUIP
 -----
@@ -771,7 +795,8 @@ Press "Saved queues" at the top of the window.
     if" or the stop, AQ14:...; with a hunt's own trap or bait, AQ15:...; with a "Loop until"
     step, AQ17:...; with a fishing step's own priority fish or bait, AQ18:...; with a Buy
     step, AQ19:...; with a goal or an "only if" about how many the toolbelt holds, or a
-    step that puts what it makes in the toolbelt, AQ20:...). Paste it in a chat. A
+    step that puts what it makes in the toolbelt, AQ20:...; with a Do step, AQ21:...).
+    Paste it in a chat. A
     version older than 0.10 cannot read an AQ2 code, one older than 0.12 an AQ3 code, one
     older than 0.13 an AQ4 code, one older than 0.15 an AQ5 code, one older than 0.17 an AQ6
     code, one older than 0.18 an AQ7 code, one older than 0.19 an AQ8 code, one older than

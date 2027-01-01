@@ -288,8 +288,14 @@ public sealed class Step : IGoal
     [JsonIgnore] public bool IsUnequip => Entity == UnequipEntity;
     /// <summary>An Unequip step for a toolbelt item (not gear).</summary>
     [JsonIgnore] public bool IsUnequipToolbelt => IsUnequip && Subject == ToolbeltStack;
+    /// <summary>
+    /// A "do" step (Auto.cs): something the player clicks that is not an action, TargetId "kind:id" (open chests, plant,
+    /// quests, stars, a path, a stance, a spell, animals). Its own entity: an older version skips it as unknown.
+    /// </summary>
+    public const string DoEntity = "ActionQueue:Do";
+    [JsonIgnore] public bool IsDo => Entity == DoEntity;
     /// <summary>A step that is not an action: it takes no place, is over at once, and waits for the steps before it.</summary>
-    [JsonIgnore] public bool IsInstant => IsSell || IsBuy || IsEquip || IsUnequip || IsSwitch || IsLoop;
+    [JsonIgnore] public bool IsInstant => IsSell || IsBuy || IsDo || IsEquip || IsUnequip || IsSwitch || IsLoop;
 
     /// <summary>What happened to this step in the current run, in words (not saved).</summary>
     public string State = "";
@@ -337,6 +343,7 @@ public sealed class Step : IGoal
         : IsBuyItem && Extra == BuyCountsToolbelt ? Lang.F("goal.buy_until_have_toolbelt", "until you have {amount:N0} (in the bank and toolbelts)", ("amount", Amount))
         : IsBuyItem ? Lang.F("goal.buy_until_holds", "until the bank holds {amount:N0}", ("amount", Amount))
         : IsBuy ? Lang.T("goal.buy_upgrade", "buy the upgrade")
+        : IsDo ? Queue.AutoGoal(TargetId)
         : IsSwitch ? GoOnText()
         : IsUnequipToolbelt ? Lang.F("goal.unequip_toolbelt", "take it out of the {skill} toolbelt", ("skill", SubjectName != "" ? SubjectName : Extra))
         : IsUnequip ? Lang.T("goal.unequip_gear", "take it off")
@@ -446,6 +453,9 @@ public static partial class Queue
         /// <summary>The saved queue the steps above came from ("" when they were never saved).</summary>
         public string Name { get; set; } = "";
         public Dictionary<string, Preset> Presets { get; set; } = new();
+        /// <summary>What "do" steps have set going beside the queue (farming category -> recipe; missing: nothing).</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string, string>? Tended { get; set; }
         public bool SideBySide { get; set; } = true;
         /// <summary>What to do while the queue waits and once it is done (null: nothing).</summary>
         public Step? Idle { get; set; }
@@ -1116,6 +1126,9 @@ public static partial class Queue
         s_character = game.CharacterName;
         lock (s_itemsLock) s_items = game.Data.GetDataRegistryOutput<Item>().GetAllObjects().ToDictionary(i => i.Id);
         Read().TryGetValue(s_character, out Saved? saved);
+        s_tended = saved?.Tended ?? new Dictionary<string, string>();
+        s_tendFailed = false;
+        s_tendClock = 0;
         Steps = saved?.Steps ?? new List<Step>();
         Repeat = saved?.Repeat ?? false;
         s_onceLanes = new HashSet<int>(saved?.OnceLanes ?? new List<int>());
@@ -1333,7 +1346,7 @@ public static partial class Queue
             // Only this character's entry is replaced in what is on disk right now.
             Dictionary<string, Saved> all = Read();
             Snapshot? run = withRun ? TakeSnapshot() : all.TryGetValue(s_character, out Saved? old) ? old.Run : null;
-            all[s_character] = new Saved { Steps = Steps, Repeat = Repeat, OnceLanes = s_onceLanes.OrderBy(l => l).ToList(), StopWhen = StopWhen, StopAtEnd = StopAtEnd,
+            all[s_character] = new Saved { Tended = s_tended.Count == 0 ? null : s_tended, Steps = Steps, Repeat = Repeat, OnceLanes = s_onceLanes.OrderBy(l => l).ToList(), StopWhen = StopWhen, StopAtEnd = StopAtEnd,
                 Then = Then == "" ? null : Then, Name = Name, Presets = new Dictionary<string, Preset>(s_presets), SideBySide = SideBySide, Idle = Idle, IdleAlways = IdleAlways, GameCreate = GameCreate, HideQueueButton = HideQueueButton, FinishBrew = FinishBrew, AddTop = AddTop, Run = run };
             File.WriteAllText(FilePath, JsonSerializer.Serialize(all, new JsonSerializerOptions { WriteIndented = true }));
         }
@@ -2010,6 +2023,7 @@ public static partial class Queue
             if (step.IsLoop) return (step.Inner ?? new List<Step>()).All(inner => Knows(game, inner));
             if (step.IsSell) return ItemOf(game, step.TargetId) != null;
             if (step.IsBuy) return PurchaseOf(game, step.TargetId) != null;   // (0.27.0)
+            if (step.IsDo) return KnowsAuto(game, step);
             if (step.IsSwitch) return true;   // (a name: checked when its turn comes)
             // food for a skill: the food, and a skill of this game that eats; "until the food runs out": a skill that eats
             if (step.IsFood) return ItemOf(game, step.TargetId) is { } food && food.Capabilities.TryGet<FoodCapability>(out _) && FoodSlot(game, step.Extra) != null;
@@ -2866,6 +2880,7 @@ public static partial class Queue
     {
         if (step.IsSell) { Sell(game, step); return; }
         if (step.IsBuy) { Buy(game, step); return; }
+        if (step.IsDo) { Do(game, step); return; }
         if (step.IsEquip) { Equip(game, step); return; }
         if (step.IsUnequip) { Unequip(game, step); return; }
         if (step.IsSwitch || step.IsLoop) { SwitchTo(game, step); return; }
