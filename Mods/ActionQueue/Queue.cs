@@ -296,6 +296,8 @@ public sealed class Step : IGoal
     /// </summary>
     public const string DoEntity = "ActionQueue:Do";
     [JsonIgnore] public bool IsDo => Entity == DoEntity;
+    /// <summary>A "do" step that only chooses (a path, a stance, a spell): like an equip, no work that keeps a queue going round.</summary>
+    [JsonIgnore] public bool IsChoice => IsDo && Queue.AutoParts(TargetId).Kind is (Queue.AutoKinds.Path or Queue.AutoKinds.Stance or Queue.AutoKinds.Spell);
     /// <summary>A step that is not an action: it takes no place, is over at once, and waits for the steps before it.</summary>
     [JsonIgnore] public bool IsInstant => IsSell || IsBuy || IsDo || IsEquip || IsUnequip || IsSwitch || IsLoop;
 
@@ -629,7 +631,7 @@ public static partial class Queue
     /// A step that counts as real work when the queue looks at what a round did: not an equip or an unequip (0.22.0: with
     /// both in one queue, "put it on, take it off" would otherwise keep a queue that goes round busy for ever).
     /// </summary>
-    static bool Worked(Step s) => s.Ran && !s.IsEquip && !s.IsUnequip && (!s.IsLoop || s.LoopWorked);   // (a loop: whether its steps did)
+    static bool Worked(Step s) => s.Ran && !s.IsEquip && !s.IsUnequip && !s.IsChoice && (!s.IsLoop || s.LoopWorked);   // (a loop: whether its steps did)
     /// <summary>A step whose action runs now (a running loop is not one: its steps are).</summary>
     internal static bool AtWork(Step s) => s.Run == RunState.Running && !s.IsLoop;
     /// <summary>True while an Unequip puts things back in the bank or a buy step buys (0.27.0): that is not something

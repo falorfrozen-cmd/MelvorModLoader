@@ -334,6 +334,9 @@ Good to know:
     is not possible yet is skipped, and the step says why.
   - Each one is done once, when the queue comes to it. In a queue that goes round it is done
     again in each round.
+  - A path, a stance or a spell is a choice, not work: a queue that holds only such steps does
+    not go round again.
+
 
 EQUIP
 -----

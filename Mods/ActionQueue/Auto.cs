@@ -132,6 +132,8 @@ public static partial class Queue
     /// <summary>Marks that the step changed something (an empty round of a queue that goes round must end).</summary>
     static void DidWork(Step step) { step.Ran = true; s_ranThisRound = true; s_workedThisRound = true; s_laneRan.Add(LaneOf(step)); }
     static void AutoDone(Step step, string text) { DidWork(step); End(step, StepStatus.Done, text); }
+    /// <summary>A choice is no work (see <see cref="Step.IsChoice"/>): two stances in a queue that goes round must not keep it going for ever.</summary>
+    static void AutoChosen(Step step) { step.Ran = true; s_ranThisRound = true; End(step, StepStatus.Done, Lang.T("auto.done_chosen", "done: chosen")); }
     static void AutoAlready(Step step) => End(step, StepStatus.Done, Lang.T("auto.done_already", "done: nothing to do"));
     static void AutoSkip(Step step, string needs) => End(step, StepStatus.Skipped, Lang.F("auto.skipped_needs", "skipped: {needs}", ("needs", needs)));
 
@@ -234,7 +236,7 @@ public static partial class Queue
         if (course.SelectedPath == path) { AutoAlready(step); return; }
         if (Unmet(course.Course.Requirements, course.Course.DisplayRequirements) is { } needs) { AutoSkip(step, needs); return; }
         course.SelectPath(path);
-        AutoDone(step, Lang.T("auto.done_chosen", "done: chosen"));
+        AutoChosen(step);
     }
 
     static void DoStance(Game game, Step step, string id, string part)
@@ -244,7 +246,7 @@ public static partial class Queue
         AttackStance stance = type.Stances.First(s => s.Id == part);
         if (combat.Player.GetSelectedStance(type) == stance) { AutoAlready(step); return; }
         combat.Player.SetSelectedStance(type, stance);
-        AutoDone(step, Lang.T("auto.done_chosen", "done: chosen"));
+        AutoChosen(step);
     }
 
     static void DoSpell(Game game, Step step, string id)
@@ -255,7 +257,7 @@ public static partial class Queue
         if (Unmet(spell.UnlockRequirements) is { } needs) { AutoSkip(step, needs); return; }
         if (!spells.AvailableElements.Contains(spell.Element)) { AutoSkip(step, Lang.T("auto.needs_element", "the weapon that is worn cannot cast this element")); return; }
         spells.SelectSpell(spell);
-        AutoDone(step, Lang.T("auto.done_chosen", "done: chosen"));
+        AutoChosen(step);
     }
 
     static void DoStars(Game game, Step step, string id, string part)
