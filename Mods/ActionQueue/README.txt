@@ -328,13 +328,16 @@ a click in the game, not an action. Pick one of these:
   - Buy a farming plot: the next plot of that kind.
   - Quest: accepts it, hands in what it asks for and takes the reward; one quest or all.
   - Agility path, Attack stance, Spell, and Unlock stars.
+  - Prayer: puts it into the first free place of the prayer bar (into the first place when none
+    is free). Bury: buries all of an item you have, for Prayer Points. Locked items stay.
 
 Good to know:
   - Each one goes through the game's own functions, with their costs and requirements. What
     is not possible yet is skipped, and the step says why.
   - Each one is done once, when the queue comes to it. In a queue that goes round it is done
     again in each round.
-  - A path, a stance or a spell is a choice, not work: a queue that holds only such steps does
+  - In a share code, a prayer can name its place: "prayer:<prayer>/<1 or 2>".
+  - A path, a stance, a spell or a prayer is a choice, not work: a queue that holds only such steps does
     not go round again.
 
 

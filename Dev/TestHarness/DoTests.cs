@@ -3,6 +3,8 @@ using System.Collections.Generic;
 using System.Linq;
 using ActionQueue;
 using CheatMenu;
+using GamesByMalcs.Melvor2.Components.ItemBurying;
+using GamesByMalcs.Melvor2.Components.Prayers;
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Components.Equipment;
 using GamesByMalcs.Melvor2.Data.Items;
@@ -31,6 +33,7 @@ static partial class Tests
         Queue.SetIdle(null);
         T Entity<T>() => game.Entities.GetAllObjects().OfType<T>().First();
         int Qty(Item i) => s_bank.Inventory.GetQuantity(i);
+        void Level(string skill, int level) => Actions.SetLevel(Actions.Skills(game).First(s => s.DisplayName.Text == skill), level);
         string Do(string target)   // one step alone in the queue, until the queue is over
         {
             Queue.Clear();
@@ -79,6 +82,37 @@ static partial class Tests
         bool castable = combat.MagicSpells.AvailableElements.Contains(spell.Element);
         state = Do("spell:" + spell.Id);
         Check("spell: chosen, or the weapon cannot cast it", castable ? Done(state) && combat.MagicSpells.SelectedSpell?.Data == spell : Skipped(state), $"{spell.Id}, castable {castable}: '{state}'");
+
+        // ---- bury
+        Item bone = Actions.Items(game).First(i => i.Id == "MelvorBase:Bone");
+        s_bank.Inventory.SetItemLocked(bone, true);
+        state = Do("bury:" + bone.Id);
+        Check("bury: a locked item is left alone", Skipped(state) && Qty(bone) >= 500, $"'{state}', {Qty(bone)} left");
+        s_bank.Inventory.SetItemLocked(bone, false);
+        bone.Capabilities.TryGet<BuryCapability>(out BuryCapability? grave);
+        long points = s_bank.Wallet.GetQuantity(grave!.CurrencyGain.Currency);
+        state = Do("bury:" + bone.Id);
+        long gained = s_bank.Wallet.GetQuantity(grave.CurrencyGain.Currency) - points;
+        Check("bury: all of it, for Prayer Points", Done(state) && Qty(bone) == 0 && gained > 0, $"'{state}', {gained} points");
+        state = Do("bury:" + bone.Id);
+        Check("bury: none there is nothing to do", Done(state), $"'{state}'");
+
+        // ---- prayer: needs, first place, second place, replacing
+        CombatPrayerComponent prayers = combat.Prayer;
+        foreach (PrayerSlot slot in prayers.Config.PrayerSlots) if (prayers.ActiveSlots[slot].Selected is { } on) prayers.TogglePrayer(on.Data);
+        Level("Prayer", 1);
+        state = Do("prayer:MelvorBase:Chivalry");
+        Check("prayer: a locked one is skipped with its needs", Skipped(state), $"'{state}'");
+        state = Do("prayer:MelvorBase:Guard");
+        Check("prayer: goes into the first place", Done(state) && prayers.ActiveSlots[prayers.Config.PrayerSlots.First()].Selected?.Data.Id == "MelvorBase:Guard", $"'{state}'");
+        Level("Prayer", 40);
+        state = Do("prayer:MelvorBase:Strength/2");
+        Check("prayer: a locked place is skipped with its needs", Skipped(state), $"'{state}'");
+        state = Do("prayer:MelvorBase:Strength");
+        Check("prayer: replaces the one in the only open place", Done(state) && prayers.ActivePrayers.Keys.Count(prayers.IsPrayerSelected) == 1 && prayers.IsPrayerSelected(prayers.ActivePrayers.Keys.First(p => p.Id == "MelvorBase:Strength")), $"'{state}'");
+        Level("Prayer", 99);
+        state = Do("prayer:MelvorBase:Guard");
+        Check("prayer: then the second place", Done(state) && prayers.ActivePrayers.Keys.Count(prayers.IsPrayerSelected) == 2, $"'{state}'");
 
         // ---- stars
         ActiveAstrologyConstellation stars = Entity<AstrologyEntity>().Action.ActiveConstellations.Values.First();

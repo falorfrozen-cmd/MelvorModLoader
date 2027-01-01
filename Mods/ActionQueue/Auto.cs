@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using GamesByMalcs.Melvor2.Components.ItemBurying;
+using GamesByMalcs.Melvor2.Components.Prayers;
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Components.Equipment;
 using GamesByMalcs.Melvor2.Components.MagicSpells;
@@ -32,6 +34,8 @@ public static partial class Queue
         public const string Path = "path";            // agility course / path
         public const string Stance = "stance";        // weapon type / attack stance
         public const string Spell = "spell";          // magic spell
+        public const string Prayer = "prayer";        // prayer, or prayer / slot number (1 is the first)
+        public const string Bury = "bury";            // item
         public const string Stars = "stars";          // constellation, or constellation / node
     }
 
@@ -74,6 +78,8 @@ public static partial class Queue
                 case AutoKinds.Stance:
                     return game.Data.GetDataRegistryOutput<WeaponType>().GetAllObjects().FirstOrDefault(w => w.Id == id)?.Stances.Any(s => s.Id == part) == true;
                 case AutoKinds.Spell: return EntityOf<CombatEntity>(game)?.MagicSpells.ActiveSpells.Keys.Any(s => s.Id == id) == true;
+                case AutoKinds.Prayer: return PrayerOf(game, id) is { } prayer && (part == "" || int.TryParse(part, out int place) && place >= 1 && place <= PlacesFor(game, prayer).Count);
+                case AutoKinds.Bury: return ItemOf(game, id) is { } bone && bone.Capabilities.TryGet<BuryCapability>(out _);
                 case AutoKinds.Stars:
                     return EntityOf<AstrologyEntity>(game)?.Action.ActiveConstellations.Keys.FirstOrDefault(c => c.Id == id) is { } stars
                         && (part == "" || stars.MinorNodes.Concat(stars.MajorNodes).Any(n => n.Id == part));
@@ -92,6 +98,8 @@ public static partial class Queue
         AutoKinds.Path => Lang.T("auto.goal.path", "choose this path"),
         AutoKinds.Stance => Lang.T("auto.goal.stance", "fight in this stance"),
         AutoKinds.Spell => Lang.T("auto.goal.spell", "cast this spell"),
+        AutoKinds.Prayer => Lang.T("auto.goal.prayer", "pray this in every fight"),
+        AutoKinds.Bury => Lang.T("auto.goal.bury", "bury all of them"),
         AutoKinds.Stars => Lang.T("auto.goal.stars", "unlock what can be unlocked"),
         _ => "",
     };
@@ -119,6 +127,8 @@ public static partial class Queue
                 case AutoKinds.Path: DoPath(game, step, id, part); break;
                 case AutoKinds.Stance: DoStance(game, step, id, part); break;
                 case AutoKinds.Spell: DoSpell(game, step, id); break;
+                case AutoKinds.Prayer: DoPrayer(game, step, id, part); break;
+                case AutoKinds.Bury: DoBury(game, step, id); break;
                 case AutoKinds.Stars: DoStars(game, step, id, part); break;
             }
         }
@@ -260,6 +270,36 @@ public static partial class Queue
         if (!spells.AvailableElements.Contains(spell.Element)) { AutoSkip(step, Lang.T("auto.needs_element", "the weapon that is worn cannot cast this element")); return; }
         spells.SelectSpell(spell);
         AutoChosen(step);
+    }
+
+    static Prayer? PrayerOf(Game game, string id) => EntityOf<CombatEntity>(game)?.Prayer.ActivePrayers.Keys.FirstOrDefault(p => p.Id == id);
+
+    /// <summary>The places of the game's prayer bar this prayer fits into, in the game's order.</summary>
+    static List<PrayerSlot> PlacesFor(Game game, Prayer prayer) => EntityOf<CombatEntity>(game)!.Prayer.Config.PrayerSlots.Where(s => s.FitsType == prayer.FitsInSlot).ToList();
+
+    /// <summary>Puts a prayer into its place (no place given: the first free one, or else the first). What was there is no longer prayed.</summary>
+    static void DoPrayer(Game game, Step step, string id, string part)
+    {
+        CombatPrayerComponent prayers = EntityOf<CombatEntity>(game)!.Prayer;
+        Prayer prayer = PrayerOf(game, id)!;
+        if (prayers.IsPrayerSelected(prayer)) { AutoAlready(step); return; }
+        if (Unmet(prayer.UnlockRequirements) is { } needs) { AutoSkip(step, needs); return; }
+        List<PrayerSlot> places = PlacesFor(game, prayer);
+        PrayerSlot? place = part != "" ? places[int.Parse(part) - 1]
+            : places.FirstOrDefault(p => Met(p.UnlockRequirements) && prayers.ActiveSlots[p].Selected == null) ?? places.FirstOrDefault(p => Met(p.UnlockRequirements));
+        if (place == null || Unmet(place.UnlockRequirements) is not null) { AutoSkip(step, Unmet((place ?? places.FirstOrDefault())?.UnlockRequirements) ?? Lang.T("auto.no_prayer_place", "a free place for this prayer")); return; }
+        prayers.SelectPrayerInSlot(prayer, place);
+        if (prayers.IsPrayerSelected(prayer)) AutoChosen(step); else AutoSkip(step, Lang.T("auto.no_prayer_place", "a free place for this prayer"));
+    }
+
+    static void DoBury(Game game, Step step, string id)
+    {
+        if (Bank(game) is not { } bank || ItemOf(game, id) is not { } item) { AutoAlready(step); return; }
+        int have = bank.Inventory.GetQuantity(item);
+        if (have <= 0) { AutoAlready(step); return; }
+        if (bank.Inventory.Stacks.Any(s => s.Item == item && s.IsLocked)) { End(step, StepStatus.Skipped, Lang.F("queue.skipped_locked_your_bank", "skipped: {name} is locked in your bank", ("name", item.DisplayName.GetPluralText(2)))); return; }   // (as a sale: a lock means "keep")
+        bank.ItemBurying.BuryItem(item, bank.ItemBurying.GetItemStats(item), have);
+        AutoDone(step, Lang.F("auto.done_buried", "done: buried {count:N0}", ("count", have - bank.Inventory.GetQuantity(item))));
     }
 
     static void DoStars(Game game, Step step, string id, string part)

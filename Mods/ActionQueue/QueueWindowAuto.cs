@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using CheatMenu;
+using GamesByMalcs.Melvor2.Components.ItemBurying;
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Components.Equipment;
 using GamesByMalcs.Melvor2.Conditions;
@@ -35,7 +36,8 @@ public sealed partial class QueueWindow
 
         string open = Lang.T("auto.group.open", "Open"), plot = Lang.T("auto.group.plot", "Buy a farming plot"),
             quest = Lang.T("auto.group.quest", "Quest"), path = Lang.T("auto.group.path", "Agility path"), stance = Lang.T("auto.group.stance", "Attack stance"),
-            spell = Lang.T("auto.group.spell", "Spell"), stars = Lang.T("auto.group.stars", "Unlock stars");
+            spell = Lang.T("auto.group.spell", "Spell"), prayer = Lang.T("auto.group.prayer", "Prayer"), bury = Lang.T("auto.group.bury", "Bury"),
+            stars = Lang.T("auto.group.stars", "Unlock stars");
 
         Part(() =>
         {
@@ -77,6 +79,17 @@ public sealed partial class QueueWindow
         {
             if (Queue.EntityOf<CombatEntity>(game) is not { } combat) return;
             foreach (var s in combat.MagicSpells.ActiveSpells.Keys) Add(spell, Queue.AutoKinds.Spell, s.Id, s.DisplayName.Text, "", s.Icon, "", s.UnlockRequirements);
+            foreach (var p in combat.Prayer.ActivePrayers.Keys) Add(prayer, Queue.AutoKinds.Prayer, p.Id, p.DisplayName.Text, "", p.Icon, "", p.UnlockRequirements);
+        });
+        Part(() =>
+        {
+            BankEntity? bank = Queue.EntityOf<BankEntity>(game);
+            foreach (Item item in game.Data.GetDataRegistryOutput<Item>().GetAllObjects())
+                if (item.Capabilities.TryGet<BuryCapability>(out _))
+                {
+                    int have = bank?.Inventory.GetQuantity(item) ?? 0;
+                    Add(bury, Queue.AutoKinds.Bury, item.Id, item.DisplayName.GetPluralText(2), "", item.Icon, have > 0 ? Lang.F("auto.in_bank", "{count:N0} in the bank", ("count", have)) : "");
+                }
         });
         Part(() =>
         {
@@ -97,12 +110,13 @@ public sealed partial class QueueWindow
         var (kind, id, part) = Queue.AutoParts(step.TargetId);
         return kind switch
         {
-            Queue.AutoKinds.Open => game.Data.GetDataRegistryOutput<Item>().GetAllObjects().FirstOrDefault(i => i.Id == id)?.Icon,
+            Queue.AutoKinds.Open or Queue.AutoKinds.Bury => game.Data.GetDataRegistryOutput<Item>().GetAllObjects().FirstOrDefault(i => i.Id == id)?.Icon,
             Queue.AutoKinds.Plot => Queue.EntityOf<FarmingEntity>(game)?.Icon,
             Queue.AutoKinds.Quest => Queue.EntityOf<QuestsEntity>(game)?.Icon,
             Queue.AutoKinds.Path => Queue.EntityOf<AgilityEntity>(game)?.Action.Courses.Values.FirstOrDefault(c => c.Course.Id == id)?.Course.Icon,
             Queue.AutoKinds.Stance => game.Data.GetDataRegistryOutput<WeaponType>().GetAllObjects().FirstOrDefault(w => w.Id == id)?.Stances.FirstOrDefault(s => s.Id == part)?.Icon,
             Queue.AutoKinds.Spell => Queue.EntityOf<CombatEntity>(game)?.MagicSpells.ActiveSpells.Keys.FirstOrDefault(s => s.Id == id)?.Icon,
+            Queue.AutoKinds.Prayer => Queue.EntityOf<CombatEntity>(game)?.Prayer.ActivePrayers.Keys.FirstOrDefault(p => p.Id == id)?.Icon,
             Queue.AutoKinds.Stars => Queue.EntityOf<AstrologyEntity>(game)?.Action.ActiveConstellations.Keys.FirstOrDefault(c => c.Id == id)?.Icon,
             _ => null,
         };
