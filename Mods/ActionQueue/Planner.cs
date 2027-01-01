@@ -251,8 +251,9 @@ public static class Planner
     /// recipe can be foreseen; they add their product and take away what it costs. Without this, two plans that
     /// need the same ore would both count the same ore.
     /// </summary>
-    static Dictionary<Item, long> StockAfterQueue(Game game, Dictionary<Item, List<Maker>> makers, IEnumerable<Step> queued)
+    static Dictionary<Item, long> StockAfterQueue(Game game, MasteryForecast mastery, IEnumerable<Step> queued)
     {
+        Dictionary<Item, List<Maker>> makers = mastery.Makers;
         var stock = new Dictionary<Item, long>();
         BankEntity? bank = Bank(game);
         long Now(Item item) => stock.TryGetValue(item, out long n) ? n : bank?.Inventory.GetQuantity(item) ?? 0;
@@ -266,7 +267,7 @@ public static class Planner
             // ("skip if enough in the bank"): leaving them all out would let a second plan count the same bars, and the
             // planner would not see the plan it has just added (Codex and Gemini).
             // A step that is over in this run and will not come round again makes nothing more (Codex and Gemini, round 2).
-            if (step.Run == RunState.Done && (Queue.Running || Queue.Paused) && !Queue.LaneRepeats(Math.Clamp(step.Lane, 1, Queue.MaxLanes))) continue;
+            if (IsOver(step)) continue;
             // A step that has started carries on whatever its "only if" says now (the queue never drops it then).
             if (step.If is { } condition && !step.Ran && step.SecondsBefore <= 0 && !WouldBeTaken(game, step, condition, byId, Now)) continue;
             if (step.IsSell)
@@ -293,6 +294,12 @@ public static class Planner
                 foreach (var cost in purchase.Costs.Items) stock[cost.Item] = Math.Max(0, Now(cost.Item) - times * cost.Quantity);
                 continue;
             }
+            // A mastery step makes no wanted number, but it uses materials up: a later plan must not count on them.
+            if (step.Until == Until.Mastery)
+            {
+                foreach ((Item used, long amount) in mastery.Add(step)) stock[used] = Math.Max(0, Now(used) - amount);
+                continue;
+            }
             // (A step with a second goal may end before it has made all of it: the plan does not count on it.)
             if (step.HasOthers || step.Until is not (Until.Item or Until.Made) || !byId.TryGetValue(step.Subject, out Item? item)) continue;
             Maker? maker = makers.TryGetValue(item, out List<Maker>? list) ? list.FirstOrDefault(m => m.Entity.Id == step.Entity && m.Target.Id == step.TargetId) : null;
@@ -308,6 +315,10 @@ public static class Planner
             if (!stock.ContainsKey(item)) stock[item] = bank?.Inventory.GetQuantity(item) ?? 0;
         return stock;
     }
+
+    /// <summary>True for a step that is over in this run and will not come round again.</summary>
+    internal static bool IsOver(Step step) =>
+        step.Run == RunState.Done && (Queue.Running || Queue.Paused) && !Queue.LaneRepeats(Math.Clamp(step.Lane, 1, Queue.MaxLanes));
 
     /// <summary>
     /// Whether a step's "only if" would hold by the forecast: items read from the forecast stock (an item it does not
@@ -386,11 +397,15 @@ public static class Planner
     /// With <paramref name="everything"/> the bank is not counted at all: every material gets its step, for the whole
     /// amount (a queue that starts over makes one round's worth each time, without leftovers piling up).
     /// </summary>
-    public static PlanResult Compute(Game game, Item item, long own, IEnumerable<Step>? queued = null, bool more = false, bool everything = false)
+    public static PlanResult Compute(Game game, Item item, long own, IEnumerable<Step>? queued = null, bool more = false, bool everything = false,
+        IReadOnlyList<(Item Item, long Quantity)>? basket = null, MasteryForecast? forecast = null)
     {
+        // With a basket (the mastery planner) several items are wanted at once, and there is no single <paramref name="item"/>.
         var result = new PlanResult { Item = item, Own = own, Asked = own, More = more, Everything = everything };
-        Dictionary<Item, List<Maker>> makers = Makers(game);
-        Dictionary<Item, long> stock = everything ? new Dictionary<Item, long>() : StockAfterQueue(game, makers, queued ?? Queue.Steps);
+        // (the mastery planner passes on what it has read from the game already)
+        forecast ??= new MasteryForecast(game);
+        Dictionary<Item, List<Maker>> makers = forecast.Makers;
+        Dictionary<Item, long> stock = everything ? new Dictionary<Item, long>() : StockAfterQueue(game, forecast, queued ?? Queue.Steps);
         var problems = new Dictionary<Maker, string>();
         var chosen = new Dictionary<Item, Maker?>();
         var choosing = new HashSet<Item>();          // a recipe loop leads back here: that way is not taken
@@ -415,9 +430,12 @@ public static class Planner
         bool ChainOpen(Maker m) => Problem(m, problems) == "" && m.Costs.All(c => ItemOpen(c.Item));
         long Stock(Item i) => everything ? 0 : stock.TryGetValue(i, out long n) ? n : Bank(game)?.Inventory.GetQuantity(i) ?? 0;
 
-        result.StockBefore = everything ? Bank(game)?.Inventory.GetQuantity(item) ?? 0 : Stock(item);
-        if (more) result.Own = own = Stock(item) + own;
-        if (MakerOf(item) == null) { result.Problem = Lang.T("planner.none_skills_queue_can_drive", "None of the skills the queue can drive makes this item."); return result; }
+        if (basket == null)
+        {
+            result.StockBefore = everything ? Bank(game)?.Inventory.GetQuantity(item) ?? 0 : Stock(item);
+            if (more) result.Own = own = Stock(item) + own;
+            if (MakerOf(item) == null) { result.Problem = Lang.T("planner.none_skills_queue_can_drive", "None of the skills the queue can drive makes this item."); return result; }
+        }
 
         // Ingredients before what is made from them. Walking that list backwards visits an item only after
         // everything that needs it, so its total is complete before its own ingredients are worked out.
@@ -432,9 +450,11 @@ public static class Planner
             state[i] = 2;
             order.Add(i);
         }
-        Visit(item);
+        if (basket == null) Visit(item);
+        else foreach ((Item wanted, _) in basket) Visit(wanted);
 
-        var need = new Dictionary<Item, long> { [item] = own };
+        Dictionary<Item, long> need = basket == null ? new() { [item] = own }
+            : basket.GroupBy(b => b.Item).ToDictionary(g => g.Key, g => g.Sum(b => b.Quantity));
         var lines = new Dictionary<Item, PlanLine>();
         var late = new Dictionary<Item, long>();   // needed by something after the item itself was already settled (recipe loops)
         for (int at = order.Count - 1; at >= 0; at--)
@@ -489,7 +509,7 @@ public static class Planner
         foreach ((Item i, long extra) in late)
             result.Supply.Add(new PlanLine { Item = i, Need = extra, Have = 0, Missing = extra });
 
-        if (result.Steps.Count == 0)
+        if (result.Steps.Count == 0 && basket == null)
             result.Problem = lines[item].Missing == 0
                 ? Lang.F("planner.you_already_own_counting_what", "You already own {have:N0} {item} (counting what the queue will make). Choose \"Make\" on the left to make more.", ("have", lines[item].Have), ("item", lines[item].ItemName))
                 : Lang.T("planner.nothing_plan_can_made_by", "Nothing in this plan can be made by a skill.");

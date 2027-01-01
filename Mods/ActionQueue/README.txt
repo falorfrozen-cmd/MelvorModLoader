@@ -4,8 +4,8 @@ Action Queue 0.27.0  -  a mod for Melvor Idle 2
 Chains actions: do one thing until a goal is reached, then start the next. For example:
 cut oak until you own 1,000 logs, burn them all, fish until level 30, then fight for 45 minutes.
 Works with 16 skills including combat, dungeons and slayer tasks. Not a cheat.
-It also plans for you ("I want 100 Steel Platebodies" -> the steps), keeps several queues
-under a name, and turns a queue into a short code you can share.
+It also plans for you ("I want 100 Steel Platebodies" or a mastery task -> the steps), keeps
+several queues under a name, and turns a queue into a short code you can share.
 
 Tested with game version 0.11.9 (the update of 21 December 2026) and Melvor Mod Loader 0.3.2.
 
@@ -229,6 +229,38 @@ or every recipe for them is still locked. An item you cannot make at all yet is 
 "then sell them" (under the item) adds a last step that sells what the plan made;
 with "Make", what you had before is kept.
 Times are for normal game speed and are a forecast, not a promise.
+
+
+PLAN A MASTERY TASK
+-------------------
+Press "Plan a mastery" at the top of the window. It works like "Plan an item", but you say
+which mastery task you want done.
+  1. Pick the task. The list holds the open tasks of every skill but combat, by skill and tier,
+     with how far each has come. In a tier, what you can do now comes first, then the rest by
+     the level it needs (dimmed). Click it and type to search ("rune", "seed", "burn").
+  2. "made with" shows when more than one thing counts for the task ("Create 250 Rune Gear
+     Armour": any rune armour). The first one is unlocked if any is, and needs the fewest
+     materials. Things you have not unlocked yet are dimmed.
+  3. The table lists the steps: the materials first (ore, bars), then the step that works on the
+     task. "Add these steps to the queue" adds them. They are ordinary steps, and the last one is
+     "until the mastery task is complete".
+"gather everything new" gathers or makes every material, also when the bank already has it.
+Unticked, what the bank holds is used and only what is missing is made.
+  - A later plan knows what the mastery steps before it do. After "Create 250 Rune Gear Armour",
+    "Create 1,000 Rune Gear Armour" plans only the 750 that are left. A task the queue already
+    completes is not planned a second time.
+  - Where chance has a say (a rare find, a fish that gets away, a trap that fails) the materials
+    are for a little more than the average. With bad luck they can still run out: plan it again.
+    "Trap 5 ... without failing" counts only animals caught at the first try, so it plans many
+    more traps.
+  - "how many cannot be told" means the game does not say how often it happens. The step runs until
+    the task is complete, and you bring the materials.
+  - With "Repeat the queue" on, the materials are gathered again each round, also when the task is
+    complete. The line under the table says so.
+  - A fishing step keeps the bait and priority set on the Fishing page.
+  - Not in the list: combat, Farming and Ranching (the queue cannot drive those two), pets,
+    materials kept, steps skipped and instant cuts (they only come from bonuses), astrology nodes,
+    and tasks that need several animals or courses.
 
 
 SIDE BY SIDE (WITH THE MULTITASK MOD)
@@ -684,6 +716,7 @@ fish at Deep Blue until the task "Catch Deep Blue 8,000 times" is complete.
   - A task reads as it does in the game's Mastery Guild ("Cut 2,000 Yew Tree"). Its extra
     conditions are part of it ("... while Enemy Combat Level is 1-9"). The step only ends
     when the game marks the task complete, so let the step do what the task asks.
+  - "Plan a mastery" works out the steps for a task, materials included (see PLAN A MASTERY TASK).
   - It also works as the second goal ("or"), and in "Stop the queue when", where the
     list holds every skill's tasks with the skills of the queue on top.
   - The queue only reads the task. The game does the counting, also while it is closed.

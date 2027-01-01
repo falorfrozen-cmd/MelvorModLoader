@@ -355,7 +355,7 @@ public sealed partial class QueueWindow
         var modes = new HBoxContainer();
         modes.AddThemeConstantOverride("separation", 6);
         var group = new ButtonGroup();
-        foreach (Button mode in new[] { _stepMode, _planMode, _savedMode })
+        foreach (Button mode in new[] { _stepMode, _planMode, _masteryMode, _savedMode })
         {
             mode.ButtonGroup = group;
             StyleBoxFlat picked = Style.Box(Style.AccentDim, 5, Style.Accent, 1, 12, 5);
@@ -367,7 +367,8 @@ public sealed partial class QueueWindow
         _stepMode.TooltipText = Lang.T("window.choose_one_action_when_over", "Choose one action and when it is over.");
         _planMode.TooltipText = Lang.T("window.say_which_item_you_want", "Say which item you want and how many. The steps to get there are worked out for you.");
         _savedMode.TooltipText = Lang.T("window.keep_several_queues_under_name", "Keep several queues under a name, switch between them, and share one as a short code.");
-        foreach (Button mode in new[] { _stepMode, _planMode, _savedMode }) mode.Toggled += _ => ShowFace();
+        _masteryMode.TooltipText = Lang.T("mastery_plan.tab_tip", "Pick an open mastery task; the step to complete it is worked out for you.");
+        foreach (Button mode in new[] { _stepMode, _planMode, _masteryMode, _savedMode }) mode.Toggled += _ => ShowFace();
         // (0.25.3) the line that explained the three pages did not fit and was cut: each page's tooltip says it
         modes.AddChild(new Control { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill });
         // "Add at the top" at the right end, above the Add buttons it changes, and apart from the three faces
@@ -592,6 +593,7 @@ public sealed partial class QueueWindow
         _stepForm.AddChild(nowRow);
         form.AddChild(_stepForm);
         BuildPlanForm(form);
+        BuildMasteryForm(form);
         BuildSavedForm(form);
 
         // -- the queue
@@ -1550,6 +1552,7 @@ public sealed partial class QueueWindow
         _thenShown = "?";
         _stopTasksFilled = false;
         _tasksStale = true;
+        _masteryStale = true;
         _planPick.SetEntries(Catalog.Items(game, _makeable));
         UntilChanged();
         Repaint();
@@ -1598,9 +1601,9 @@ public sealed partial class QueueWindow
             if (_language.GetItemMetadata(i).AsString() == code) { _language.Select(i); LanguagePicked(i); }
     }
 
-    /// <summary>Which of the three pages is open: 0 one step, 1 plan, 2 saved queues.</summary>
-    public int Page => _planMode.ButtonPressed ? 1 : _savedMode.ButtonPressed ? 2 : 0;
-    public void ShowPage(int page) => (page == 1 ? _planMode : page == 2 ? _savedMode : _stepMode).ButtonPressed = true;
+    /// <summary>Which page is open: 0 one step, 1 plan, 2 saved queues, 3 mastery.</summary>
+    public int Page => _planMode.ButtonPressed ? 1 : _savedMode.ButtonPressed ? 2 : _masteryMode.ButtonPressed ? 3 : 0;
+    public void ShowPage(int page) => (page == 1 ? _planMode : page == 2 ? _savedMode : page == 3 ? _masteryMode : _stepMode).ButtonPressed = true;
 
     /// <summary>Takes the window out for good: another language was chosen, and a new window is built in its words.</summary>
     public void Dispose()
@@ -1618,6 +1621,7 @@ public sealed partial class QueueWindow
     {
         foreach (var pick in new Action[] { _target.Close, _item.Close, _idleTarget.Close, _planPick.Close, _stopItem.Close, _taskPick.Close, _stopTask.Close, _ifItem.Close, _ifThan.Close, _ifTool.Close }) pick();
         foreach (GoalRow r in _ors) { r.Item.Close(); r.Task.Close(); }
+        CloseMasteryLists();
         // closed with the mouse button still down on the title bar, a grip or a column handle: that drag is over
         _dragging = false;
         _resizing = null;
@@ -1937,6 +1941,7 @@ public sealed partial class QueueWindow
             : target == null ? Lang.F("window.right_now_queue_cannot_drive", "Right now: {skill} (the queue cannot drive this one)", ("skill", active.Entity.DisplayName.Text))
             : Lang.F("window.right_now", "Right now: {skill}: {name}", ("skill", active.Entity.DisplayName.Text), ("name", target.Name));
         if (_planForm.Visible) Replan();   // the bank changes while the game runs
+        ReplanMastery();   // (and a task's progress)
         if (_ifBox.ButtonPressed && _ifRow.Visible) PaintIfNow();   // (and with it what an "only if" reads)
     }
 
@@ -1946,11 +1951,14 @@ public sealed partial class QueueWindow
     {
         bool plan = _planMode.ButtonPressed, saved = _savedMode.ButtonPressed;
         bool planWasShown = _planForm.Visible;
-        _stepForm.Visible = !plan && !saved;
+        bool mastery = _masteryMode.ButtonPressed;
+        _stepForm.Visible = !plan && !saved && !mastery;
         _planForm.Visible = plan;
         _savedForm.Visible = saved;
+        _masteryForm.Visible = mastery;
         _addTop.Visible = !saved;   // (the saved queues face adds no steps)
         if (plan && !planWasShown) { _planShown = ""; Replan(); }
+        ReplanMastery();
         if (saved) PaintSaved();
     }
 
@@ -3776,6 +3784,7 @@ public sealed partial class QueueWindow
     {
         if (_editing == null) _addButton.Text = _addInto != null ? Lang.T("window.add_to_loop", "Add to the loop") : Queue.AddTop ? Lang.T("window.add_step_top", "Add step at the top") : Lang.T("window.add_step", "Add step");
         _planAdd.Text = Queue.AddTop ? Lang.T("window.add_these_steps_top", "Add these steps at the top") : Lang.T("window.add_these_steps_queue", "Add these steps to the queue");
+        _masteryAdd.Text = _planAdd.Text;
     }
 
     /// <summary>A new step goes at the end (or the top); a step being edited goes back in its place.</summary>
@@ -4556,5 +4565,6 @@ public sealed partial class QueueWindow
         PaintQuick();
         if (_savedForm.Visible) PaintSaved();
         if (_planForm.Visible) Replan();   // the plan counts what the queue will make: keep it in step with the queue
+        ReplanMastery();   // (lanes may have come or gone)
     }
 }
