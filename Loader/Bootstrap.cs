@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
-using System.Runtime.InteropServices;
 using System.Runtime.Loader;
 using System.Text.RegularExpressions;
 
@@ -75,8 +74,8 @@ public static class Log
     }
 }
 
-/// <summary>Starts the game exactly as its own entry point would, then starts the mod loader.</summary>
-internal static class Bootstrap
+/// <summary>Shared paths, logging, assembly resolution and loader scheduling for both startup paths.</summary>
+internal static partial class Bootstrap
 {
     const string GameAssemblyName = "GamesByMalcs.Melvor2";
 
@@ -87,57 +86,27 @@ internal static class Bootstrap
     public static string Version =>
         typeof(Bootstrap).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "?";
 
-    // No Godot or game types in this method: they cannot be found until the resolver below is installed.
-    public static void Run(nint godotDllHandle, nint outManagedCallbacks, nint unmanagedCallbacks, int unmanagedCallbacksSize)
+    // No Godot or game references here: the standard startup path installs the resolver before game initialization.
+    static void InitializePaths()
     {
-        Assembly self = typeof(Bootstrap).Assembly;
-        LoaderDir = Path.GetDirectoryName(Path.GetFullPath(self.Location))!;
+        LoaderDir = Path.GetDirectoryName(Path.GetFullPath(typeof(Bootstrap).Assembly.Location))!;
         GameRoot = Path.GetDirectoryName(LoaderDir)!;
         ModsDir = Path.Combine(GameRoot, "mods");
         Log.StartNewSession(GameRoot);
         Log.Write($"Melvor Mod Loader {Version} starting (.NET {System.Environment.Version})");
-
-        GameDataDir = FindGameDataDir();
-        Log.Write($"Game data folder: {GameDataDir}");
-
-        Alc = AssemblyLoadContext.GetLoadContext(self)!;
-        AddProbeDir(GameDataDir);
-        Alc.Resolving += Resolve;
-
-        StartGame(godotDllHandle, outManagedCallbacks, unmanagedCallbacks, unmanagedCallbacksSize);
-        Log.Write("Game started");
-        StartLoader();
     }
 
-    // The same steps, in the same order, Godot generates as the entry point of every C# game (GodotPlugins.Game.Main),
-    // with the game's own assembly registered as the one that holds the game scripts. Godot 4.8 added
-    // Marshaling.Initialize: it reads the engine's String/Array memory layout, and without it every string the engine
-    // hands to C# is read at the wrong offsets (the game aborts right after the splash screen).
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    static void StartGame(nint godotDllHandle, nint outManagedCallbacks, nint unmanagedCallbacks, int unmanagedCallbacksSize)
+    static void ConfigureGameAssemblies(string gameDataDir)
     {
-        Godot.NativeInterop.NativeFuncs.Initialize(unmanagedCallbacks, unmanagedCallbacksSize);
-        Godot.NativeInterop.Marshaling.Initialize();
-        DllImportResolver resolver = new Godot.NativeInterop.GodotDllImportResolver(godotDllHandle).OnResolveDllImport;
-        NativeLibrary.SetDllImportResolver(typeof(Godot.GodotObject).Assembly, resolver);
-        Godot.Bridge.ManagedCallbacks.Create(outManagedCallbacks);
-        Godot.Bridge.ScriptManagerBridge.LookupScriptsInAssembly(typeof(GamesByMalcs.Melvor2.Game).Assembly);
+        GameDataDir = gameDataDir;
+        Log.Write($"Game data folder: {GameDataDir}");
+        Alc = AssemblyLoadContext.GetLoadContext(typeof(Bootstrap).Assembly)!;
+        AddProbeDir(GameDataDir);
+        Alc.Resolving += Resolve;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     static void StartLoader() => Loader.ScheduleStart();
-
-    static string FindGameDataDir()
-    {
-        string platform = OperatingSystem.IsLinux() ? "linuxbsd" : "windows";
-        string expected = Path.Combine(GameRoot, $"data_GamesByMalcs.Melvor2_{platform}_x86_64");
-        if (File.Exists(Path.Combine(expected, GameAssemblyName + ".dll")))
-            return expected;
-        foreach (string dir in Directory.GetDirectories(GameRoot, "data_*"))
-            if (File.Exists(Path.Combine(dir, GameAssemblyName + ".dll")))
-                return dir;
-        throw new DirectoryNotFoundException($"The game's data folder was not found ({GameAssemblyName}.dll). The mod loader must be installed into the game folder.");
-    }
 
     public static void AddProbeDir(string dir)
     {

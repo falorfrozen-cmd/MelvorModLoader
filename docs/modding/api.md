@@ -16,7 +16,12 @@ Everything the loader gives you. It is small on purpose: the rest is the game it
 ---
 
 All types are in the namespace **`MelvorModLoader`** (`using MelvorModLoader;`), in
-`data_MelvorModLoader_windows_x86_64\MelvorModLoader.dll`.
+`MelvorModLoader.dll`:
+
+- Windows: `data_MelvorModLoader_windows_x86_64\MelvorModLoader.dll`.
+- macOS: `data_MelvorModLoader_macos_arm64_x86_64/MelvorModLoader.dll`.
+
+Both paths are relative to the game folder.
 
 ## `IMod`
 
