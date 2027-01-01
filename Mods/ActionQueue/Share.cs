@@ -70,6 +70,9 @@ public static class Share
     /// <summary>Codes with "only this many Prayer Points are left": an older version refuses them instead of fighting on for ever.</summary>
     public const string Prefix21 = "AQ21:";
 
+    /// <summary>Codes with a "do" step: an older version refuses them instead of skipping the steps it does not know.</summary>
+    public const string Prefix22 = "AQ22:";
+
     static bool UsesNew(Step s) => s.Or != null || s.Until > Until.Spent || s.IsEquip || s.IsSwitch;
     static bool Uses018(Step s) => Techniques.Is(s.Subject) || s.Others.Any(g => Techniques.Is(g.Subject));
     static bool Uses019(Step s) => s.If != null;
@@ -83,6 +86,7 @@ public static class Share
     static bool UsesToolIf(Step s) => s.ToToolbelt == true || Queue.IfIsTool(s.Until) || s.Others.Any(g => Queue.IfIsTool(g.Until)) || s.If is { } c && Queue.IfIsTool(c.Until);
     static bool UsesHuntSetup(Step s) => s.Entity == Step.HuntingId && (s.Mode != null || s.Bait != null);
     static bool UsesBuy(Step s) => s.IsBuy;
+    static bool UsesDo(Step s) => s.IsDo;
     static bool UsesFishSetup(Step s) => s.Entity == Step.FishingId && (s.Mode != null || s.FishBait != null);
     static bool UsesPrayerLeft(Step s) => s.Until == Until.PrayerLeft || s.Others.Any(g => g.Until == Until.PrayerLeft);
     static bool Uses015(Step s) => s.Or != null && s.More is { Count: > 0 };
@@ -179,7 +183,8 @@ public static class Share
         byte[] json = JsonSerializer.SerializeToUtf8Bytes(packed);
         using var buffer = new MemoryStream();
         using (var deflate = new DeflateStream(buffer, CompressionLevel.SmallestSize, leaveOpen: true)) deflate.Write(json, 0, json.Length);
-        string head = steps.Any(s => UsesPrayerLeft(s) || s.Inner?.Any(UsesPrayerLeft) == true) ? Prefix21
+        string head = steps.Any(s => UsesDo(s) || s.Inner?.Any(UsesDo) == true) ? Prefix22
+            : steps.Any(s => UsesPrayerLeft(s) || s.Inner?.Any(UsesPrayerLeft) == true) ? Prefix21
             : steps.Any(s => UsesToolIf(s) || s.Inner?.Any(UsesToolIf) == true) ? Prefix20
             : steps.Any(s => UsesBuy(s) || s.Inner?.Any(UsesBuy) == true) ? Prefix19
             : steps.Any(s => UsesFishSetup(s) || s.Inner?.Any(UsesFishSetup) == true) ? Prefix18 : steps.Any(s => s.IsLoop) ? Prefix17 : Head(steps, stop, stopAtEnd);
@@ -213,10 +218,10 @@ public static class Share
         code = new string((code ?? "").Where(c => !char.IsWhiteSpace(c)).ToArray());
         if (code.Length == 0) { problem = Lang.T("share.there_no_code_read_paste", "There is no code to read. Paste one into the box first."); return false; }
         if (code.Length > MaxCodeLength) { problem = Lang.T("share.text_too_long_share_code", "That text is too long to be a share code."); return false; }
-        string prefix = new[] { Prefix21, Prefix20, Prefix19, Prefix18, Prefix17, Prefix15, Prefix14, Prefix12, Prefix11, Prefix10, Prefix9, Prefix8, Prefix7, Prefix6, Prefix5, Prefix4, Prefix3, Prefix2 }.FirstOrDefault(p => code.StartsWith(p, StringComparison.Ordinal)) ?? Prefix;
+        string prefix = new[] { Prefix22, Prefix21, Prefix20, Prefix19, Prefix18, Prefix17, Prefix15, Prefix14, Prefix12, Prefix11, Prefix10, Prefix9, Prefix8, Prefix7, Prefix6, Prefix5, Prefix4, Prefix3, Prefix2 }.FirstOrDefault(p => code.StartsWith(p, StringComparison.Ordinal)) ?? Prefix;
         if (!code.StartsWith(prefix, StringComparison.Ordinal))
         {
-            // "AQ22:..." and later (and AQ16): made by a newer Action Queue than this one.
+            // "AQ23:..." and later (and AQ16): made by a newer Action Queue than this one.
             int colon = code.IndexOf(':');
             problem = colon > 2 && colon <= 6 && code.StartsWith("AQ", StringComparison.Ordinal) && code[2..colon].All(char.IsDigit)
                 ? Lang.T("share.code_was_made_by_newer", "That code was made by a newer version of Action Queue. Update the mod to read it.")
@@ -284,7 +289,7 @@ public static class Share
         if (s == null || string.IsNullOrWhiteSpace(s.E) || string.IsNullOrWhiteSpace(s.T) || !Sensible(s.U, s.A)
             || s.L < 0 || s.L > Queue.MaxLanes || s.O != null && (!Sensible(s.O.U, s.O.A) || s.O.U == (int)Until.Stops)
             || s.P != null && (s.O == null || s.P.Count > Step.MostGoals - 2 || s.P.Any(g => g == null || !Sensible(g.U, g.A) || g.U == (int)Until.Stops))
-            || (s.O != null || s.P != null) && s.E is Step.SellEntity or Step.BuyEntity or Step.EquipEntity or Step.UnequipEntity or Step.SwitchEntity
+            || (s.O != null || s.P != null) && s.E is Step.SellEntity or Step.BuyEntity or Step.DoEntity or Step.EquipEntity or Step.UnequipEntity or Step.SwitchEntity
             || s.C != null && IfOf(s.C) == null
             || s.B != null && s.E != Step.HuntingId   // (hunt steps only)
             || s.F != null && s.E != Step.FishingId   // (fishing steps only)
@@ -294,7 +299,7 @@ public static class Share
             || s.E == Step.LoopEntity && (s.I == null || !outer)
             || s.E != Step.LoopEntity && (StepTool(s, s.U) || s.O != null && StepTool(s, s.O.U) || s.P != null && s.P.Any(g => StepTool(s, g.U)))   // (a loop's goal, or "until the toolbelt holds" what the step puts in it)
             || s.Y != null && s.E != Step.LoopEntity
-            || s.Q != null && s.E is Step.SellEntity or Step.EquipEntity or Step.UnequipEntity or Step.SwitchEntity or Step.LoopEntity   // (an action's)
+            || s.Q != null && s.E is Step.SellEntity or Step.DoEntity or Step.EquipEntity or Step.UnequipEntity or Step.SwitchEntity or Step.LoopEntity   // (an action's)
             || s.E == Step.LoopEntity && (!Step.LoopKind((Until)s.U) || s.O != null && !Step.LoopKind((Until)s.O.U) || s.P != null && s.P.Any(g => !Step.LoopKind((Until)g.U))))   // (goals the window offers a loop)
             return null;
         var step = new Step

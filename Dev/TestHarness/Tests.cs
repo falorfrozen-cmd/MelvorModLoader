@@ -27,7 +27,7 @@ using System.IO;
 namespace TestHarness;
 
 /// <summary>Automated checks for the Cheat Menu mod, run on the ModTest character.</summary>
-static class Tests
+static partial class Tests
 {
     static void Out(string s) => Harness.Out(s);
 
@@ -3463,6 +3463,12 @@ static class Tests
         {
             IEnumerator<int> speedOnly = SpeedTests(game, ctx);
             while (speedOnly.MoveNext()) yield return speedOnly.Current;
+            yield break;
+        }
+        if (System.Environment.GetEnvironmentVariable("MML_ONLY") == "do")
+        {
+            IEnumerator<int> doOnly = DoTests(game, ctx);
+            while (doOnly.MoveNext()) yield return doOnly.Current;
             yield break;
         }
         if (System.Environment.GetEnvironmentVariable("MML_ONLY") == "farm")
