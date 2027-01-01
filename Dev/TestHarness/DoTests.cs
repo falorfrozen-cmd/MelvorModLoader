@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using ActionQueue;
 using CheatMenu;
+using GamesByMalcs.Melvor2.Entities.Ranching;
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Components.Equipment;
 using GamesByMalcs.Melvor2.Data.Items;
@@ -79,6 +80,18 @@ static partial class Tests
         bool castable = combat.MagicSpells.AvailableElements.Contains(spell.Element);
         state = Do("spell:" + spell.Id);
         Check("spell: chosen, or the weapon cannot cast it", castable ? Done(state) && combat.MagicSpells.SelectedSpell?.Data == spell : Skipped(state), $"{spell.Id}, castable {castable}: '{state}'");
+
+        // ---- ranching
+        RanchingEntity ranching = Entity<RanchingEntity>();
+        RanchingAnimal animal = ranching.Passive.FirstEnclosureCache.Values.SelectMany(e => e.Animals).First(a => a.Requirements.AreMet);
+        int Animals() => ranching.Passive.ActiveLand.Values.Sum(l => l.ActiveEnclosure?.ActiveAnimals.Count ?? 0);
+        int had = Animals();
+        state = Do("ranch:" + animal.Id);
+        Check("ranch: land, enclosure and animals", Done(state) && Animals() > had, $"{animal.Id}: {had} -> {Animals()}, '{state}'");
+        state = Do("enclosure:" + animal.Id);
+        Check("enclosure: the next tier, or what it lacks", Done(state) || Skipped(state), $"'{state}'");
+        state = Do("care:*");
+        Check("care: nothing left to pet", (Done(state) || Skipped(state)) && ranching.Passive.GetAnimalsRequiringPets() == 0, $"'{state}'");
 
         // ---- stars
         ActiveAstrologyConstellation stars = Entity<AstrologyEntity>().Action.ActiveConstellations.Values.First();

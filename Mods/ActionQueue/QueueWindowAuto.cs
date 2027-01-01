@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using CheatMenu;
+using GamesByMalcs.Melvor2.Entities.Ranching;
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Components.Equipment;
 using GamesByMalcs.Melvor2.Conditions;
@@ -35,7 +36,8 @@ public sealed partial class QueueWindow
 
         string open = Lang.T("auto.group.open", "Open"), plot = Lang.T("auto.group.plot", "Buy a farming plot"),
             quest = Lang.T("auto.group.quest", "Quest"), path = Lang.T("auto.group.path", "Agility path"), stance = Lang.T("auto.group.stance", "Attack stance"),
-            spell = Lang.T("auto.group.spell", "Spell"), stars = Lang.T("auto.group.stars", "Unlock stars");
+            spell = Lang.T("auto.group.spell", "Spell"), ranch = Lang.T("auto.group.ranch", "Buy animals"),
+            enclosure = Lang.T("auto.group.enclosure", "Improve enclosures"), care = Lang.T("auto.group.care", "Pet and repair"), stars = Lang.T("auto.group.stars", "Unlock stars");
 
         Part(() =>
         {
@@ -52,6 +54,17 @@ public sealed partial class QueueWindow
             if (Queue.EntityOf<FarmingEntity>(game) is not { } farming) return;
             foreach (ActiveFarmingCategory category in farming.Passive.ActiveCategories.Values)
                 Add(plot, Queue.AutoKinds.Plot, category.Data.Id, category.Data.DisplayName.Text, "", null, $"{category.PurchasedPlotCount} / {category.Plots.Count}");
+        });
+        Part(() =>
+        {
+            if (Queue.EntityOf<RanchingEntity>(game) is not { } ranching) return;
+            Add(care, Queue.AutoKinds.Care, "*", Lang.T("auto.every_animal", "Every animal and enclosure"));
+            foreach (RanchingAnimal animal in ranching.Passive.FirstEnclosureCache.Values.SelectMany(e => e.Animals).Distinct())
+            {
+                string name = animal.DisplayName.GetPluralText(2);
+                Add(ranch, Queue.AutoKinds.Ranch, animal.Id, name, "", animal.Icon, "", animal.Requirements, animal.DisplayRequirements);
+                Add(enclosure, Queue.AutoKinds.Enclosure, animal.Id, name, "", animal.Icon, "", animal.Requirements, animal.DisplayRequirements);
+            }
         });
         Part(() =>
         {
@@ -103,6 +116,8 @@ public sealed partial class QueueWindow
             Queue.AutoKinds.Path => Queue.EntityOf<AgilityEntity>(game)?.Action.Courses.Values.FirstOrDefault(c => c.Course.Id == id)?.Course.Icon,
             Queue.AutoKinds.Stance => game.Data.GetDataRegistryOutput<WeaponType>().GetAllObjects().FirstOrDefault(w => w.Id == id)?.Stances.FirstOrDefault(s => s.Id == part)?.Icon,
             Queue.AutoKinds.Spell => Queue.EntityOf<CombatEntity>(game)?.MagicSpells.ActiveSpells.Keys.FirstOrDefault(s => s.Id == id)?.Icon,
+            Queue.AutoKinds.Ranch or Queue.AutoKinds.Enclosure => Queue.EntityOf<RanchingEntity>(game)?.Passive.FirstEnclosureCache.Values.SelectMany(e => e.Animals).FirstOrDefault(a => a.Id == id)?.Icon,
+            Queue.AutoKinds.Care => Queue.EntityOf<RanchingEntity>(game)?.Icon,
             Queue.AutoKinds.Stars => Queue.EntityOf<AstrologyEntity>(game)?.Action.ActiveConstellations.Keys.FirstOrDefault(c => c.Id == id)?.Icon,
             _ => null,
         };

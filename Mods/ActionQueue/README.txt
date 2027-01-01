@@ -328,6 +328,10 @@ a click in the game, not an action. Pick one of these:
   - Buy a farming plot: the next plot of that kind.
   - Quest: accepts it, hands in what it asks for and takes the reward; one quest or all.
   - Agility path, Attack stance, Spell, and Unlock stars.
+  - Buy animals: buys land and the first enclosure if needed, then animals until it is full or
+    the money runs out.
+  - Improve enclosures: the next tier of the enclosures that hold that animal.
+  - Pet and repair: pets every animal that wants it and repairs enclosures below 80%, once.
 
 Good to know:
   - Each one goes through the game's own functions, with their costs and requirements. What

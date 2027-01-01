@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using GamesByMalcs.Melvor2.Entities.Ranching;
 using GamesByMalcs.Melvor2;
 using GamesByMalcs.Melvor2.Components.Equipment;
 using GamesByMalcs.Melvor2.Components.MagicSpells;
@@ -32,6 +33,9 @@ public static partial class Queue
         public const string Path = "path";            // agility course / path
         public const string Stance = "stance";        // weapon type / attack stance
         public const string Spell = "spell";          // magic spell
+        public const string Ranch = "ranch";          // animal: buy land, its enclosure and animals until it is full
+        public const string Enclosure = "enclosure";  // animal: the next tier of its enclosures
+        public const string Care = "care";            // "*": pet every animal, repair every enclosure
         public const string Stars = "stars";          // constellation, or constellation / node
     }
 
@@ -74,6 +78,9 @@ public static partial class Queue
                 case AutoKinds.Stance:
                     return game.Data.GetDataRegistryOutput<WeaponType>().GetAllObjects().FirstOrDefault(w => w.Id == id)?.Stances.Any(s => s.Id == part) == true;
                 case AutoKinds.Spell: return EntityOf<CombatEntity>(game)?.MagicSpells.ActiveSpells.Keys.Any(s => s.Id == id) == true;
+                case AutoKinds.Ranch:
+                case AutoKinds.Enclosure: return AnimalOf(EntityOf<RanchingEntity>(game), id) != null;
+                case AutoKinds.Care: return id == "*" && EntityOf<RanchingEntity>(game) != null;
                 case AutoKinds.Stars:
                     return EntityOf<AstrologyEntity>(game)?.Action.ActiveConstellations.Keys.FirstOrDefault(c => c.Id == id) is { } stars
                         && (part == "" || stars.MinorNodes.Concat(stars.MajorNodes).Any(n => n.Id == part));
@@ -92,6 +99,9 @@ public static partial class Queue
         AutoKinds.Path => Lang.T("auto.goal.path", "choose this path"),
         AutoKinds.Stance => Lang.T("auto.goal.stance", "fight in this stance"),
         AutoKinds.Spell => Lang.T("auto.goal.spell", "cast this spell"),
+        AutoKinds.Ranch => Lang.T("auto.goal.ranch", "buy animals until it is full"),
+        AutoKinds.Enclosure => Lang.T("auto.goal.enclosure", "improve its enclosures"),
+        AutoKinds.Care => Lang.T("auto.goal.care", "pet and repair once"),
         AutoKinds.Stars => Lang.T("auto.goal.stars", "unlock what can be unlocked"),
         _ => "",
     };
@@ -119,6 +129,9 @@ public static partial class Queue
                 case AutoKinds.Path: DoPath(game, step, id, part); break;
                 case AutoKinds.Stance: DoStance(game, step, id, part); break;
                 case AutoKinds.Spell: DoSpell(game, step, id); break;
+                case AutoKinds.Ranch: DoRanch(game, step, id); break;
+                case AutoKinds.Enclosure: DoEnclosure(game, step, id); break;
+                case AutoKinds.Care: DoCare(game, step); break;
                 case AutoKinds.Stars: DoStars(game, step, id, part); break;
             }
         }
@@ -261,6 +274,96 @@ public static partial class Queue
         spells.SelectSpell(spell);
         AutoChosen(step);
     }
+
+    /// <summary>Repair an enclosure below this share of its maintenance (not at every visit: it wears all the time).</summary>
+    const double RepairBelow = 0.8;
+
+    static IEnumerable<RanchingEnclosure> FirstEnclosures(RanchingEntity ranching) => ranching.Passive.FirstEnclosureCache.Values.Distinct();
+
+    static RanchingAnimal? AnimalOf(RanchingEntity? ranching, string id) => ranching == null ? null : FirstEnclosures(ranching).SelectMany(e => e.Animals).FirstOrDefault(a => a.Id == id);
+
+    static void DoRanch(Game game, Step step, string id)
+    {
+        RanchingEntity ranching = EntityOf<RanchingEntity>(game)!;
+        RanchingAnimal animal = AnimalOf(ranching, id)!;
+        if (Unmet(animal.Requirements, animal.DisplayRequirements) is { } needs) { AutoSkip(step, needs); return; }
+        var lands = ranching.Passive.ActiveLand.Values;
+        bool Holds(ActiveRanchingLand l) => l.ActiveEnclosure?.CurrentEnclosure.Animals.Contains(animal) == true;
+        bool worked = false;
+        // none stands for it: build one on land that is empty (an enclosure that stands is never replaced: its animals would be lost)
+        if (!lands.Any(Holds))
+        {
+            RanchingEnclosure first = FirstEnclosures(ranching).First(e => e.Animals.Contains(animal));
+            if (Unmet(first.Requirements, first.DisplayRequirements) is { } locked) { AutoSkip(step, locked); return; }
+            if (!CanPay(ranching, first.Costs)) { AutoSkip(step, CannotPay(first.DisplayName.Text, first.Costs)); return; }
+            ActiveRanchingLand? free = lands.FirstOrDefault(l => l.IsPurchased && l.ActiveEnclosure == null);
+            if (free == null)
+            {
+                string why = "";
+                foreach (ActiveRanchingLand land in lands.Where(l => !l.IsPurchased))
+                {
+                    if (Unmet(land.Land.Requirements, land.Land.DisplayRequirements) is { } closed) { if (why == "") why = closed; continue; }
+                    land.PurchaseLand();
+                    if (land.IsPurchased) { free = land; worked = true; break; }
+                    if (why == "") why = CannotPay(land.Land.DisplayName.Text, land.Land.Costs);
+                }
+                if (free == null) { AutoSkip(step, why != "" ? why : Lang.T("auto.no_free_land", "no land is free")); return; }
+            }
+            free.BuildEnclosure(first);
+            if (!Holds(free)) { if (worked) DidWork(step); AutoSkip(step, CannotPay(first.DisplayName.Text, first.Costs)); return; }
+            worked = true;
+        }
+        int bought = 0;
+        foreach (ActiveRanchingLand land in lands.Where(Holds))
+            while (land.ActiveEnclosure!.AddNewAnimal(animal, isFree: false)) bought++;
+        if (bought > 0 || worked)
+            AutoDone(step, Lang.F("auto.done_bought_animals", "done: bought {count:N0} {animal}", ("count", bought), ("animal", animal.DisplayName.GetPluralText(bought))));
+        else if (lands.Any(l => Holds(l) && l.ActiveEnclosure!.CanAddNewAnimal(animal))) AutoSkip(step, CannotPay(animal.DisplayName.GetPluralText(1), animal.PurchaseCosts));
+        else AutoAlready(step);   // (full)
+    }
+
+    static void DoEnclosure(Game game, Step step, string id)
+    {
+        RanchingEntity ranching = EntityOf<RanchingEntity>(game)!;
+        RanchingAnimal animal = AnimalOf(ranching, id)!;
+        int improved = 0;
+        string why = "";
+        foreach (ActiveRanchingLand land in ranching.Passive.ActiveLand.Values)
+        {
+            if (land.ActiveEnclosure is not { } enclosure || !enclosure.CurrentEnclosure.Animals.Contains(animal) || enclosure.NextEnclosure is not { } next) continue;
+            if (Unmet(next.Requirements, next.DisplayRequirements) is { } needs) { why = needs; continue; }
+            enclosure.UpgradeTo(next);
+            if (enclosure.CurrentEnclosure == next) improved++; else why = CannotPay(next.DisplayName.Text, next.Costs);
+        }
+        if (improved > 0) AutoDone(step, Lang.F("auto.done_improved", "done: improved {count:N0}", ("count", improved)));
+        else if (why != "") AutoSkip(step, why);
+        else AutoAlready(step);
+    }
+
+    /// <summary>Once: pets every animal that wants it and repairs every enclosure that is worn (<see cref="RepairBelow"/>).</summary>
+    static void DoCare(Game game, Step step)
+    {
+        RanchingPassiveComponent ranch = EntityOf<RanchingEntity>(game)!.Passive;
+        int petted = ranch.GetAnimalsRequiringPets(), repaired = 0;
+        string why = "";
+        if (petted > 0) { ranch.PetAllAnimals(); petted -= ranch.GetAnimalsRequiringPets(); }
+        foreach (ActiveRanchingLand land in ranch.ActiveLand.Values)
+        {
+            if (!land.IsPurchased || land.ActiveEnclosure is not { Maintenance: < RepairBelow } enclosure) continue;
+            enclosure.Repair();
+            if (enclosure.Maintenance >= RepairBelow) repaired++;
+            else why = Lang.F("auto.cannot_repair", "cannot pay for repairing {what}", ("what", enclosure.CurrentEnclosure.DisplayName.Text));
+        }
+        if (petted + repaired > 0) AutoDone(step, Lang.F("auto.done_care", "done: petted {petted:N0}, repaired {repaired:N0}", ("petted", petted), ("repaired", repaired)));
+        else if (why != "") AutoSkip(step, why);
+        else AutoAlready(step);
+    }
+
+    static bool CanPay(RanchingEntity ranching, GamesByMalcs.Melvor2.Data.Recipes.RecipeIngredients costs) =>
+        ranching.Passive.GetBuildCostsTransaction(costs).Validate() == GamesByMalcs.Melvor2.Core.InventoryWalletTransactions.InventoryWalletTransactionResult.Success;
+
+    static string CannotPay(string what, GamesByMalcs.Melvor2.Data.Recipes.RecipeIngredients costs) =>
+        Lang.F("auto.cannot_pay", "cannot pay for {what} ({cost})", ("what", what), ("cost", CostText(costs, 1)));
 
     static void DoStars(Game game, Step step, string id, string part)
     {
