@@ -414,6 +414,7 @@ or below it, so a fight that starts there is done at once.
   - One use can take more than one point: with a prayer that costs 5, 0 may never be reached
     (3 are left and the prayer cannot use them). The number starts at 9 because no prayer
     costs more than 10.
+  - It is a goal for fights only. Any other step with it (a code made by hand) is skipped.
 
 
 BAIT
