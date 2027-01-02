@@ -136,18 +136,12 @@ public static class Targets
     /// <summary>What the wallet holds of the currency this master's rerolls cost.</summary>
     internal static long RerollCoins(ActiveSlayerMaster master) => s_slayer!.Tasks.Wallet.GetQuantity(master.Stats.RerollCost.Value.Currency);
 
-    /// <summary>
-    /// For the window: about how many rerolls one task of these monsters takes, and what a reroll costs now. Rerolls is
-    /// null when none of them can come up. (A new task is one of them W times out of N, so it takes (N - W) / W on average.)
-    /// </summary>
-    public static (double? Rerolls, long Cost, string Currency)? RerollOdds(string masterId, IReadOnlyCollection<string> monsterIds)
-    {
-        if (Master(masterId) is not { } master) return null;
-        var cost = master.Stats.RerollCost.Value;
-        List<Enemy> pool = TaskPool(master).ToList();
-        int wanted = pool.Count(e => monsterIds.Contains(e.Id) && CanFightTask(master, e));
-        return (wanted == 0 ? null : (double)(pool.Count - wanted) / wanted, cost.Quantity, cost.Currency.DisplayName.Text);
-    }
+    /// <summary>For the window: the name of the currency this master's rerolls cost ("" for a master this game does not have).</summary>
+    public static string RerollCurrency(string masterId) => Master(masterId)?.Stats.RerollCost.Value.Currency.DisplayName.Text ?? "";
+
+    /// <summary>For the window: whether any of these monsters can come up as this master's task, and be fought.</summary>
+    public static bool AnyCanCome(string masterId, IEnumerable<string> monsterIds) =>
+        Master(masterId) is { } master && monsterIds.Any(id => ChanceOf(master, id) == TaskChance.Open);
 
     /// <summary>The skills (and combat) the queue can drive, in the game's own order.</summary>
     public static List<(GameEntity Entity, ActionComponent Action)> Skills(Game game)

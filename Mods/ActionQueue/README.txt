@@ -399,8 +399,8 @@ ONLY THESE SLAYER MONSTERS
 Choose "Slayer tasks of ..." and tick "only these monsters, reroll the rest". List up to five
 of that master's monsters, each with a loadout or "(keep)". When the step starts, and after
 each completed task, it pays the master for another task until one of your monsters comes up.
-  - Under the rows you see about how many rerolls and coins each task takes. Every monster
-    of the master that is not blocked is equally likely, also one you have not unlocked.
+  - Every monster of the master that is not blocked is equally likely to come up, also one
+    you have not unlocked.
   - "keep at least" is the number of coins no reroll goes below. When the next one would,
     the step is over, says so, and the queue goes on.
   - Nothing is paid when no monster of the list can come up (blocked, its area or the

@@ -43,7 +43,11 @@ public sealed partial class QueueWindow
     {
         _gearRow.AddThemeConstantOverride("separation", 10);
         _gearBox.TooltipText = Lang.T("window.gear.tip", "While this step fights, each time a new monster appears the queue switches to the loadout you picked for it\n(one of the game's loadouts, with its gear, food, prayers and spells). A monster of its own comes before its combat style.\nOnly while the game is open. A loadout you pick by hand stays until the next different monster.");
-        _gearBox.Toggled += _ => GearShown();
+        _gearBox.Toggled += on =>
+        {
+            if (!on) ClearOnly();   // (its monster rows are gone with it)
+            GearShown();
+        };
         _gearRow.AddChild(_gearBox);
         _gearNow = Style.Label("", Style.Muted);
         _gearNow.ClipText = true;
@@ -51,8 +55,8 @@ public sealed partial class QueueWindow
         _gearNow.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         _gearNow.MouseFilter = Control.MouseFilterEnum.Stop;
         _gearRow.AddChild(_gearNow);
-        _stepForm.AddChild(_gearRow);
         BuildOnlyRow();
+        _stepForm.AddChild(_gearRow);
 
         _gearStyles.AddThemeConstantOverride("separation", 10);
         _gearStyles.AddChild(new Control { CustomMinimumSize = new Vector2(24, 0) });
@@ -132,8 +136,7 @@ public sealed partial class QueueWindow
         Target? target = GearTarget;
         _gearRow.Visible = target != null;
         ShowOnlyRow(target);
-        bool on = target != null && (_gearBox.ButtonPressed || OnlyOn);
-        _gearBox.Visible = !OnlyOn;
+        bool on = target != null && _gearBox.ButtonPressed;
         foreach (Control part in _gearStyleParts) part.Visible = !OnlyOn;
         if (OnlyOn && _gearMonsterCount == 0) _gearMonsterCount = 1;   // (a row to start with)
         _gearStyles.Visible = on;
@@ -209,8 +212,7 @@ public sealed partial class QueueWindow
         if (target != null && _game != null && Targets.FirstMonster(_game, target) is { } monster)
         {
             string style = Queue.StyleOf(monster) is { } s ? StyleHint(s.Id) : "";
-            bool on = _gearBox.ButtonPressed || OnlyOn;
-            LoadoutRule? rule = on ? Queue.RuleFor(GearPicked(out _) ?? new List<LoadoutRule>(), monster) : null;
+            LoadoutRule? rule = _gearBox.ButtonPressed ? Queue.RuleFor(GearPicked(out _) ?? new List<LoadoutRule>(), monster) : null;
             text = rule == null && OnlyOn
                 ? Lang.F("window.only.now_reroll", "(task now: {monster}, {style}: not on the list)", ("monster", monster.DisplayName.Text), ("style", style))
                 : rule == null
@@ -228,7 +230,7 @@ public sealed partial class QueueWindow
     List<LoadoutRule>? GearPicked(out bool ok)
     {
         ok = true;
-        if (!_gearRow.Visible || !_gearBox.ButtonPressed && !OnlyOn) return null;
+        if (!_gearRow.Visible || !_gearBox.ButtonPressed) return null;
         var rules = new List<LoadoutRule>();
         for (int i = 0; i < _gearStylePicks.Length && !OnlyOn; i++)
         {
@@ -259,7 +261,7 @@ public sealed partial class QueueWindow
     void LoadGear(Step s)
     {
         _gearKept = s.Loadouts?.Select(r => r.Copy()).ToList();
-        _gearBox.SetPressedNoSignal(s.Loadouts is { Count: > 0 } && s.OnlyListed != true);
+        _gearBox.SetPressedNoSignal(s.Loadouts is { Count: > 0 });
         LoadOnly(s);
         _gearMonsterCount = 0;
         GearShown();   // (fills the lists)

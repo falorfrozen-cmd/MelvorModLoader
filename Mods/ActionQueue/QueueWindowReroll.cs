@@ -1,4 +1,3 @@
-using System;
 using System.Linq;
 using CheatMenu;
 using Godot;
@@ -7,7 +6,7 @@ namespace ActionQueue;
 
 /// <summary>
 /// The window's "only these monsters, reroll the rest" for a slayer step: the box, the coins to keep, and under the
-/// monster rows a hint with what it costs. The monsters themselves are the rows of "switch loadout for each monster".
+/// monster rows a short hint. The monsters themselves are the rows of "switch loadout for each monster".
 /// </summary>
 public sealed partial class QueueWindow
 {
@@ -16,6 +15,9 @@ public sealed partial class QueueWindow
     readonly SpinBox _onlyKeep = new() { MinValue = 0, MaxValue = Queue.MaxKeepCoins, Step = 1, Value = 0, CustomMinimumSize = new Vector2(120, 0), SelectAllOnFocus = true };
     Label _onlyKeepText = null!, _onlyCurrency = null!, _onlyHint = null!;
 
+    /// <summary>How "switch loadout for each monster" stood before this box was ticked: unticked, it is put back.</summary>
+    bool _gearBefore;
+
     /// <summary>Ticked, for a slayer step.</summary>
     bool OnlyOn => _onlyRow.Visible && _onlyBox.ButtonPressed;
 
@@ -23,7 +25,14 @@ public sealed partial class QueueWindow
     {
         _onlyRow.AddThemeConstantOverride("separation", 10);
         _onlyBox.TooltipText = Lang.F("window.only.tip", "This step fights only the tasks for the monsters you list (up to {most}). For any other task it pays the slayer master\nfor a new one until one of yours comes up. Nothing is paid when none of them can come up (blocked, locked).", ("most", Queue.MostMonsterRules));
-        _onlyBox.Toggled += _ => GearShown();
+        // The monsters are the rows of "switch loadout for each monster", so that box goes on with this one.
+        _onlyBox.Toggled += on =>
+        {
+            if (on) _gearBefore = _gearBox.ButtonPressed;
+            else if (_gearMonsterCount == 1 && _gearMonsters[0].Monster.SelectedKey == null) _gearMonsterCount = 0;   // (the row it opened)
+            _gearBox.SetPressedNoSignal(on || _gearBefore);
+            GearShown();
+        };
         _onlyRow.AddChild(_onlyBox);
         _onlyKeepText = Style.Label(Lang.T("window.only.keep", "keep at least"), Style.Text);
         _onlyRow.AddChild(_onlyKeepText);
@@ -49,17 +58,15 @@ public sealed partial class QueueWindow
         if (_onlyHint != null) _onlyHint.Visible = OnlyOn;
     }
 
-    /// <summary>What a task of the listed monsters costs about, and what the step does only while the game is open.</summary>
+    /// <summary>What is missing, and what the step does only while the game is open.</summary>
     void PaintOnlyHint(Target? target)
     {
         if (_onlyHint == null || target == null || !OnlyOn) return;
         var monsters = _gearMonsters.Take(_gearMonsterCount).Select(r => r.Monster.SelectedKey ?? "").Where(k => k != "").ToList();
-        if (Targets.RerollOdds(target.Id, monsters) is not { } odds) { _onlyHint.Text = ""; return; }
-        _onlyCurrency.Text = odds.Currency;
-        string cost = monsters.Count == 0 ? Lang.F("window.only.hint_pick", "Pick the monsters to fight. A reroll costs {cost:N0} {currency}.", ("cost", odds.Cost), ("currency", odds.Currency))
-            : odds.Rerolls is not { } rerolls ? Lang.T("window.only.hint_none", "None of these monsters can come up now (blocked, or not unlocked yet): the step would be skipped.")
-            : Lang.F("window.only.hint_cost", "About {rerolls:0.#} reroll(s) for each task, {coins:N0} {currency} (one costs {cost:N0}).", ("rerolls", rerolls), ("coins", Math.Round(rerolls * odds.Cost)), ("currency", odds.Currency), ("cost", odds.Cost));
-        _onlyHint.Text = cost + " " + Lang.T("window.only.hint_offline", "A reroll also drops the progress of the task it replaces. It rerolls while the game is closed too, but loadouts are only switched while it is open: a monster that needs another one waits for you.");
+        _onlyCurrency.Text = Targets.RerollCurrency(target.Id);
+        _onlyHint.Text = monsters.Count > 0 && !Targets.AnyCanCome(target.Id, monsters)
+            ? Lang.T("window.only.hint_none", "None of these monsters can come up now (blocked, or not unlocked yet): the step would be skipped.")
+            : Lang.T("window.only.hint", "Rerolls while the game is closed too. Loadouts are only switched while it is open: a monster that needs another one waits for you.");
     }
 
     /// <summary>The box and the coins into the step being added or saved.</summary>
@@ -73,12 +80,14 @@ public sealed partial class QueueWindow
     void LoadOnly(Step s)
     {
         _onlyBox.SetPressedNoSignal(s.OnlyListed == true);
+        _gearBefore = false;
         _onlyKeep.Value = s.KeepCoins ?? 0;
     }
 
     void ClearOnly()
     {
         _onlyBox.SetPressedNoSignal(false);
+        _gearBefore = false;
         _onlyKeep.Value = 0;
     }
 
