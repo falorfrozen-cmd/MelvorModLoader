@@ -43,11 +43,7 @@ public sealed partial class QueueWindow
     {
         _gearRow.AddThemeConstantOverride("separation", 10);
         _gearBox.TooltipText = Lang.T("window.gear.tip", "While this step fights, each time a new monster appears the queue switches to the loadout you picked for it\n(one of the game's loadouts, with its gear, food, prayers and spells). A monster of its own comes before its combat style.\nOnly while the game is open. A loadout you pick by hand stays until the next different monster.");
-        _gearBox.Toggled += on =>
-        {
-            if (!on) ClearOnly();   // (its monster rows are gone with it)
-            GearShown();
-        };
+        _gearBox.Toggled += _ => GearShown();
         _gearRow.AddChild(_gearBox);
         _gearNow = Style.Label("", Style.Muted);
         _gearNow.ClipText = true;
@@ -55,8 +51,8 @@ public sealed partial class QueueWindow
         _gearNow.SizeFlagsHorizontal = Control.SizeFlags.ExpandFill;
         _gearNow.MouseFilter = Control.MouseFilterEnum.Stop;
         _gearRow.AddChild(_gearNow);
-        BuildOnlyRow();
         _stepForm.AddChild(_gearRow);
+        BuildOnlyRow();
 
         _gearStyles.AddThemeConstantOverride("separation", 10);
         _gearStyles.AddChild(new Control { CustomMinimumSize = new Vector2(24, 0) });

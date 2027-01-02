@@ -136,8 +136,9 @@ public static class Targets
     /// <summary>What the wallet holds of the currency this master's rerolls cost.</summary>
     internal static long RerollCoins(ActiveSlayerMaster master) => s_slayer!.Tasks.Wallet.GetQuantity(master.Stats.RerollCost.Value.Currency);
 
-    /// <summary>For the window: the name of the currency this master's rerolls cost ("" for a master this game does not have).</summary>
-    public static string RerollCurrency(string masterId) => Master(masterId)?.Stats.RerollCost.Value.Currency.DisplayName.Text ?? "";
+    /// <summary>For the window: the currency this master's rerolls cost and what the wallet holds ("Slayer Coins (18,420)", "" for a master this game does not have).</summary>
+    public static string RerollWallet(string masterId) => Master(masterId) is { } master
+        ? Lang.F("window.only.wallet", "{currency} ({have:N0})", ("currency", master.Stats.RerollCost.Value.Currency.DisplayName.Text), ("have", RerollCoins(master))) : "";
 
     /// <summary>For the window: whether any of these monsters can come up as this master's task, and be fought.</summary>
     public static bool AnyCanCome(string masterId, IEnumerable<string> monsterIds) =>

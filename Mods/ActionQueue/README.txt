@@ -396,20 +396,23 @@ from starting when the rule names another one.
 
 ONLY THESE SLAYER MONSTERS
 --------------------------
-Choose "Slayer tasks of ..." and tick "only these monsters, reroll the rest". List up to five
-of that master's monsters, each with a loadout or "(keep)". When the step starts, and after
+Choose "Slayer tasks of ...", tick "switch loadout for each monster" and, under it, "only these
+monsters, reroll the rest". List up to five of that master's monsters, each with a loadout or
+"(keep)". When the step starts, and after
 each completed task, it pays the master for another task until one of your monsters comes up.
   - Every monster of the master that is not blocked is equally likely to come up, also one
     you have not unlocked.
   - "keep at least" is the number of coins no reroll goes below. When the next one would,
-    the step is over, says so, and the queue goes on.
+    the step is over, says so, and the queue goes on. With 0 it may spend them all. What you
+    have now is shown behind it.
   - Nothing is paid when no monster of the list can come up (blocked, its area or the
     monster locked, or another master's), when the step's goal is reached already, or when
     you could not attack (with "(keep)" for all of them). The step then says why it ended.
   - After 200 rerolls in a row without one of your monsters the step is over too.
   - A reroll drops the progress of the task it replaces, as the game's own button does.
-  - It rerolls while the game is closed too. Loadouts are only switched while it is open: a
-    monster that needs another one than the one on waits for you.
+  - Only while the game is open. When you close it (or the computer sleeps for more than a
+    minute) the step ends, and the queue goes on with the next one. With "start over at the
+    end" or in a loop it has its turn again in a round with the game open.
   - A share code with such a step starts with AQ23: (older versions refuse it).
 
 

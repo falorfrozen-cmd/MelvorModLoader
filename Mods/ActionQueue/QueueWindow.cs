@@ -1938,6 +1938,7 @@ public sealed partial class QueueWindow
             : Lang.F("window.right_now", "Right now: {skill}: {name}", ("skill", active.Entity.DisplayName.Text), ("name", target.Name));
         if (_planForm.Visible) Replan();   // the bank changes while the game runs
         if (_ifBox.ButtonPressed && _ifRow.Visible) PaintIfNow();   // (and with it what an "only if" reads)
+        PaintOnlyCoins();
     }
 
     // ---------------------------------------------------------------- the planner

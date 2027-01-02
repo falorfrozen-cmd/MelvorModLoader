@@ -5,8 +5,8 @@ using Godot;
 namespace ActionQueue;
 
 /// <summary>
-/// The window's "only these monsters, reroll the rest" for a slayer step: the box, the coins to keep, and under the
-/// monster rows a short hint. The monsters themselves are the rows of "switch loadout for each monster".
+/// The window's "only these monsters, reroll the rest": a part of "switch loadout for each monster" for a slayer step,
+/// shown under that box while it is ticked. It uses the same monster rows, and adds the coins to keep and a short hint.
 /// </summary>
 public sealed partial class QueueWindow
 {
@@ -15,22 +15,17 @@ public sealed partial class QueueWindow
     readonly SpinBox _onlyKeep = new() { MinValue = 0, MaxValue = Queue.MaxKeepCoins, Step = 1, Value = 0, CustomMinimumSize = new Vector2(120, 0), SelectAllOnFocus = true };
     Label _onlyKeepText = null!, _onlyCurrency = null!, _onlyHint = null!;
 
-    /// <summary>How "switch loadout for each monster" stood before this box was ticked: unticked, it is put back.</summary>
-    bool _gearBefore;
-
-    /// <summary>Ticked, for a slayer step.</summary>
+    /// <summary>Ticked, for a slayer step that switches loadouts.</summary>
     bool OnlyOn => _onlyRow.Visible && _onlyBox.ButtonPressed;
 
     void BuildOnlyRow()
     {
         _onlyRow.AddThemeConstantOverride("separation", 10);
-        _onlyBox.TooltipText = Lang.F("window.only.tip", "This step fights only the tasks for the monsters you list (up to {most}). For any other task it pays the slayer master\nfor a new one until one of yours comes up. Nothing is paid when none of them can come up (blocked, locked).", ("most", Queue.MostMonsterRules));
-        // The monsters are the rows of "switch loadout for each monster", so that box goes on with this one.
+        _onlyRow.AddChild(new Control { CustomMinimumSize = new Vector2(24, 0) });
+        _onlyBox.TooltipText = Lang.F("window.only.tip", "This step fights only the tasks for the monsters you list (up to {most}). For any other task it pays the slayer master\nfor a new one until one of yours comes up. Nothing is paid when none of them can come up (blocked, locked).\nOnly while the game is open: when it is closed, the step ends and the queue goes on with the next one.", ("most", Queue.MostMonsterRules));
         _onlyBox.Toggled += on =>
         {
-            if (on) _gearBefore = _gearBox.ButtonPressed;
-            else if (_gearMonsterCount == 1 && _gearMonsters[0].Monster.SelectedKey == null) _gearMonsterCount = 0;   // (the row it opened)
-            _gearBox.SetPressedNoSignal(on || _gearBefore);
+            if (!on && _gearMonsterCount == 1 && _gearMonsters[0].Monster.SelectedKey == null) _gearMonsterCount = 0;   // (the row it opened)
             GearShown();
         };
         _onlyRow.AddChild(_onlyBox);
@@ -50,23 +45,29 @@ public sealed partial class QueueWindow
         _stepForm.AddChild(_onlyHint);
     }
 
-    /// <summary>The box for a slayer step only; the coins and the hint only while it is ticked.</summary>
+    /// <summary>The box for a slayer step that switches loadouts; the coins and the hint only while it is ticked.</summary>
     void ShowOnlyRow(Target? target)
     {
-        _onlyRow.Visible = target?.Extra == Targets.Slayer;
+        _onlyRow.Visible = target?.Extra == Targets.Slayer && _gearBox.ButtonPressed;
         _onlyKeepText.Visible = _onlyKeep.Visible = _onlyCurrency.Visible = OnlyOn;
         if (_onlyHint != null) _onlyHint.Visible = OnlyOn;
     }
 
-    /// <summary>What is missing, and what the step does only while the game is open.</summary>
+    /// <summary>The coins the character has, and what is missing or what happens when the game is closed.</summary>
     void PaintOnlyHint(Target? target)
     {
         if (_onlyHint == null || target == null || !OnlyOn) return;
         var monsters = _gearMonsters.Take(_gearMonsterCount).Select(r => r.Monster.SelectedKey ?? "").Where(k => k != "").ToList();
-        _onlyCurrency.Text = Targets.RerollCurrency(target.Id);
+        PaintOnlyCoins();
         _onlyHint.Text = monsters.Count > 0 && !Targets.AnyCanCome(target.Id, monsters)
             ? Lang.T("window.only.hint_none", "None of these monsters can come up now (blocked, or not unlocked yet): the step would be skipped.")
-            : Lang.T("window.only.hint", "Rerolls while the game is closed too. Loadouts are only switched while it is open: a monster that needs another one waits for you.");
+            : Lang.T("window.only.hint", "Only while the game is open. When you close it, this step ends and the queue goes on with the next one.");
+    }
+
+    /// <summary>"Slayer Coins (18,420)": what the character has now, kept up to date while the window is open.</summary>
+    void PaintOnlyCoins()
+    {
+        if (OnlyOn && GearTarget is { } target) _onlyCurrency.Text = Targets.RerollWallet(target.Id);
     }
 
     /// <summary>The box and the coins into the step being added or saved.</summary>
@@ -80,14 +81,12 @@ public sealed partial class QueueWindow
     void LoadOnly(Step s)
     {
         _onlyBox.SetPressedNoSignal(s.OnlyListed == true);
-        _gearBefore = false;
         _onlyKeep.Value = s.KeepCoins ?? 0;
     }
 
     void ClearOnly()
     {
         _onlyBox.SetPressedNoSignal(false);
-        _gearBefore = false;
         _onlyKeep.Value = 0;
     }
 
@@ -97,4 +96,5 @@ public sealed partial class QueueWindow
     public void PressOnly(bool on) => _onlyBox.ButtonPressed = on;
     public void SetOnlyKeep(long coins) => _onlyKeep.Value = coins;
     public string OnlyHintText => _onlyHint.Visible ? _onlyHint.Text : "";
+    public string OnlyCoinsText => _onlyCurrency.Visible ? _onlyCurrency.Text : "";
 }

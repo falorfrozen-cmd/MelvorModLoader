@@ -2899,6 +2899,7 @@ public static partial class Queue
         if (step.IsUnequip) { Unequip(game, step); return; }
         if (step.IsSwitch || step.IsLoop) { SwitchTo(game, step); return; }
         if (!TakeIf(game, step)) return;
+        if (EndsWhileClosed(game, step, null)) return;
         // Offline progress without the fight's music held (see Offline.FightsAllowed): a fight is neither started nor
         // ended by the queue, the game's music player and its notice would react to it right there. The step waits.
         if (FightsWait && step.Entity == CombatId)
@@ -3990,6 +3991,7 @@ public static partial class Queue
         if (action == null) { End(step, StepStatus.Skipped, Lang.T("queue.skipped_skill_not_game", "skipped: this skill is not in the game")); return; }
         // Fights waiting offline: a fight step is looked at again when the game is back; the time it fights meanwhile still counts (Time column, "for N minutes").
         if (HandsOff(action)) { if (StepDoing(action, step)) step.Seconds += seconds; return; }
+        if (EndsWhileClosed(game, step, action)) return;
         Target wanted = step.Target;
         Target? now = Targets.Current(action);
         if (now == null)

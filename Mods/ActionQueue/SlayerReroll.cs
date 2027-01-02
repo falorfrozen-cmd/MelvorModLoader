@@ -11,6 +11,7 @@ namespace ActionQueue;
 /// A slayer step's "only these monsters, reroll the rest": it fights only the tasks for the monsters it lists (its
 /// loadout rules for single monsters), and pays the master for another task until one of them comes up.
 /// A reroll costs coins, so nothing is paid before it is sure that a monster of the list can come up and be fought.
+/// Such a step only runs while the game is open.
 /// </summary>
 public static partial class Queue
 {
@@ -86,6 +87,22 @@ public static partial class Queue
     {
         why = Listed(step).All(r => r.Loadout == "") ? CannotAttack(game) : "";
         return why != "";
+    }
+
+    /// <summary>
+    /// While the game works out the time it was closed, a step that rerolls is over: it does not fight, reroll or wait, and the
+    /// queue goes on with the next one. A lag or a short sleep the game catches up on (up to a minute) is off the main
+    /// thread too, but not "offline" to the game: the step goes on through that. True when the step was ended.
+    /// </summary>
+    static bool EndsWhileClosed(Game game, Step step, ActionComponent? running)
+    {
+        if (step.OnlyListed != true || Targets.OnMainThread || !game.Flags.IsOffline) return false;
+        string why = Lang.T("reroll.game_closed", "it only runs while the game is open");
+        if (running != null && Reached(game, step)) End(step, StepStatus.Done, DoneText(game, step));
+        else if (step.Ran) End(step, StepStatus.Done, Lang.F("state.done_because", "done: {why}", ("why", why)));
+        else End(step, StepStatus.Skipped, Lang.F("state.skipped_because", "skipped: {why}", ("why", why)));
+        if (running is { IsStarted: true } && !running.TryStop()) running.TryStop(force: true);
+        return true;
     }
 
     /// <summary>
