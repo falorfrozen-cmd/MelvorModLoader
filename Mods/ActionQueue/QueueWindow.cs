@@ -1938,6 +1938,7 @@ public sealed partial class QueueWindow
             : Lang.F("window.right_now", "Right now: {skill}: {name}", ("skill", active.Entity.DisplayName.Text), ("name", target.Name));
         if (_planForm.Visible) Replan();   // the bank changes while the game runs
         if (_ifBox.ButtonPressed && _ifRow.Visible) PaintIfNow();   // (and with it what an "only if" reads)
+        PaintOnlyCoins();
     }
 
     // ---------------------------------------------------------------- the planner
@@ -3513,7 +3514,8 @@ public sealed partial class QueueWindow
         _gearForAdd = GearPicked(out bool gearOk);
         if (!gearOk)
         {
-            Say(Lang.T("window.gear.pick_first", "Pick a loadout for a combat style or a monster, or untick \"switch loadout for each monster\"."));
+            Say(OnlyOn ? Lang.T("window.only.pick_first", "Pick at least one monster of this slayer master, or untick \"only these monsters, reroll the rest\".")
+                : Lang.T("window.gear.pick_first", "Pick a loadout for a combat style or a monster, or untick \"switch loadout for each monster\"."));
             return;
         }
         if (_editing is { IsLoop: true } && !Looping)
@@ -3784,6 +3786,7 @@ public sealed partial class QueueWindow
         FollowLoop();
         step.If = _ifForAdd?.Copy();
         step.Loadouts = step.Entity == "MelvorBase:Combat" ? Queue.CleanLoadouts(_gearForAdd) : null;
+        PutOnly(step);
         if (_editingIn is { } loop && _editing is { } old)
         {
             if (step.IsLoop || !Queue.ReplaceInner(loop, old, step)) { Say(Lang.T("window.loop_step_not_saved", "Not saved: the loop is running, or a loop cannot hold another loop.")); return; }
@@ -4477,7 +4480,7 @@ public sealed partial class QueueWindow
             row.SetTooltipText(3, stateTip);
             row.SetTooltipText(1, Queue.Shown(step));
             // (0.23.0) a step that switches loadouts: its rules, one per line
-            row.SetTooltipText(2, step.Loadouts is { Count: > 0 } ? step.Goal + "\n" + Queue.LoadoutsText(step.Loadouts) : step.Goal);
+            row.SetTooltipText(2, step.Loadouts is { Count: > 0 } ? step.Goal + "\n" + Queue.RulesText(step) : step.Goal);
             // Time: what the step has run so far (waiting does not count), what it took, or in brackets what it took last time
             (string time, string timeTip) = TimeOf(step, (Queue.Running || Queue.Paused) && step.Run is RunState.Idle or RunState.Waiting);
             row.SetText(4, time);

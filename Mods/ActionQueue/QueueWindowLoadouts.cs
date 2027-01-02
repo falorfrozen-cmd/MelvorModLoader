@@ -11,14 +11,17 @@ namespace ActionQueue;
 
 /// <summary>
 /// The window's "switch loadout for each monster" (0.23.0, asked on Nexus): under "only if", for a slayer or dungeon
-/// step. Ticked, one loadout for each combat style the monsters fight with, and up to three single monsters with a
-/// loadout of their own (or "keep", over their style's).
+/// step. Ticked, one loadout for each combat style the monsters fight with, and up to five single monsters with a
+/// loadout of their own (or "keep", over their style's). A slayer step also has "only these monsters, reroll the rest"
+/// (see QueueWindowReroll.cs), which uses the same monster rows.
 /// </summary>
 public sealed partial class QueueWindow
 {
     readonly HBoxContainer _gearRow = new(), _gearStyles = new();
     readonly CheckBox _gearBox = new() { Text = Lang.T("window.gear.switch", "switch loadout for each monster") };
     readonly OptionButton[] _gearStylePicks = Queue.CombatStyles.Select(_ => new OptionButton { CustomMinimumSize = new Vector2(150, 0), FitToLongestItem = false, ClipText = true }).ToArray();
+    /// <summary>The style words and pickers: hidden while only listed monsters are fought (what was picked stays for later).</summary>
+    readonly List<Control> _gearStyleParts = new();
     readonly Button _gearMore = new() { Text = Lang.T("window.gear.add_monster", "+ one monster") };
     Label _gearNow = null!;
 
@@ -49,12 +52,15 @@ public sealed partial class QueueWindow
         _gearNow.MouseFilter = Control.MouseFilterEnum.Stop;
         _gearRow.AddChild(_gearNow);
         _stepForm.AddChild(_gearRow);
+        BuildOnlyRow();
 
         _gearStyles.AddThemeConstantOverride("separation", 10);
         _gearStyles.AddChild(new Control { CustomMinimumSize = new Vector2(24, 0) });
         for (int i = 0; i < Queue.CombatStyles.Length; i++)
         {
-            _gearStyles.AddChild(Style.Label(Queue.StyleWords(Queue.CombatStyles[i]), Style.Text));
+            Label style = Style.Label(Queue.StyleWords(Queue.CombatStyles[i]), Style.Text);
+            _gearStyles.AddChild(style);
+            _gearStyleParts.AddRange(new Control[] { style, _gearStylePicks[i] });
             _gearStylePicks[i].TooltipText = Lang.T("window.gear.style_tip", "The loadout for every monster that fights with this style. \"(keep)\": no switch for them.");
             _gearStylePicks[i].ItemSelected += _ => PaintGearNow(GearTarget);
             _gearStyles.AddChild(_gearStylePicks[i]);
@@ -87,6 +93,7 @@ public sealed partial class QueueWindow
             row.Row.AddChild(row.Less);
             _stepForm.AddChild(row.Row);
         }
+        BuildOnlyHint();
         GearShown();
     }
 
@@ -124,7 +131,10 @@ public sealed partial class QueueWindow
     {
         Target? target = GearTarget;
         _gearRow.Visible = target != null;
+        ShowOnlyRow(target);
         bool on = target != null && _gearBox.ButtonPressed;
+        foreach (Control part in _gearStyleParts) part.Visible = !OnlyOn;
+        if (OnlyOn && _gearMonsterCount == 0) _gearMonsterCount = 1;   // (a row to start with)
         _gearStyles.Visible = on;
         _gearMore.Visible = on && _gearMonsterCount < _gearMonsters.Length;
         if (on) FillGearPicks(target!);
@@ -153,11 +163,11 @@ public sealed partial class QueueWindow
             int at = loadouts.FindIndex(l => l.Id == keep);
             pick.Select(at >= 0 ? at + 1 : 0);
         }
-        string key = target.Extra + "|" + target.Id;
+        string key = target.Extra + "|" + target.Id + (OnlyOn ? "|only" : "");
         if (key == _gearMonstersFor) return;
         _gearMonstersFor = key;
         string own = target.Extra == Targets.Slayer ? Lang.T("window.gear.group_master", "This master's areas") : Lang.T("window.gear.group_dungeon", "This dungeon");
-        var entries = Targets.Monsters(_game, target).Select(m => new PickEntry<string>(m.Monster.Id, m.Monster.DisplayName.Text, m.Monster.Id,
+        var entries = Targets.Monsters(_game, target).Where(m => m.Own || !OnlyOn).Select(m => new PickEntry<string>(m.Monster.Id, m.Monster.DisplayName.Text, m.Monster.Id,
             Group: m.Own ? own : Lang.T("window.gear.group_other", "Other monsters"), Subgroup: m.Own && target.Extra == Targets.Dungeon ? "" : m.Place,
             Hint: Queue.StyleOf(m.Monster) is { } style ? StyleHint(style.Id) : "", Keywords: m.Place)).ToList();
         foreach (GearRow r in _gearMonsters)
@@ -165,7 +175,9 @@ public sealed partial class QueueWindow
             string? was = r.Monster.SelectedKey;
             string wasText = r.Monster.ButtonText;
             r.Monster.SetEntries(entries, was);
-            if (was != null && r.Monster.SelectedKey != was) r.Monster.ShowMissing(was, wasText);
+            if (was == null || r.Monster.SelectedKey == was) continue;
+            if (OnlyOn) r.Monster.Select(null);   // (another master's monster never comes up as this one's task)
+            else r.Monster.ShowMissing(was, wasText);
         }
     }
 
@@ -191,12 +203,15 @@ public sealed partial class QueueWindow
     void PaintGearNow(Target? target)
     {
         if (_gearNow == null) return;
+        PaintOnlyHint(target);
         string text = "";
         if (target != null && _game != null && Targets.FirstMonster(_game, target) is { } monster)
         {
             string style = Queue.StyleOf(monster) is { } s ? StyleHint(s.Id) : "";
             LoadoutRule? rule = _gearBox.ButtonPressed ? Queue.RuleFor(GearPicked(out _) ?? new List<LoadoutRule>(), monster) : null;
-            text = rule == null || !_gearBox.ButtonPressed
+            text = rule == null && OnlyOn
+                ? Lang.F("window.only.now_reroll", "(task now: {monster}, {style}: not on the list)", ("monster", monster.DisplayName.Text), ("style", style))
+                : rule == null
                 ? Lang.F("window.gear.now_task", "(task now: {monster}, {style})", ("monster", monster.DisplayName.Text), ("style", style))
                 : rule.Loadout == "" ? Lang.F("window.gear.now_keep", "(task now: {monster}, {style}: keeps the loadout in use)", ("monster", monster.DisplayName.Text), ("style", style))
                 : Lang.F("window.gear.now_loadout", "(task now: {monster}, {style}: '{loadout}')", ("monster", monster.DisplayName.Text), ("style", style), ("loadout", rule.LoadoutName));
@@ -204,13 +219,16 @@ public sealed partial class QueueWindow
         _gearNow.Text = _gearNow.TooltipText = text;
     }
 
-    /// <summary>The rules the row shows, or null (not ticked, not a slayer or dungeon step). <paramref name="ok"/> false: ticked with nothing picked.</summary>
+    /// <summary>
+    /// The rules the row shows, or null (not ticked, not a slayer or dungeon step). <paramref name="ok"/> false: ticked with
+    /// nothing picked. With "only these monsters" that is no monster; "(keep)" for all of them is fine there.
+    /// </summary>
     List<LoadoutRule>? GearPicked(out bool ok)
     {
         ok = true;
         if (!_gearRow.Visible || !_gearBox.ButtonPressed) return null;
         var rules = new List<LoadoutRule>();
-        for (int i = 0; i < _gearStylePicks.Length; i++)
+        for (int i = 0; i < _gearStylePicks.Length && !OnlyOn; i++)
         {
             OptionButton pick = _gearStylePicks[i];
             if (pick.Selected <= 0) continue;
@@ -226,7 +244,7 @@ public sealed partial class QueueWindow
         }
         List<LoadoutRule>? clean = Queue.CleanLoadouts(rules);
         // Only "keep" for everything: nothing would ever be switched.
-        if (clean == null || clean.All(r => r.Loadout == "")) { ok = false; return null; }
+        if (clean == null || !OnlyOn && clean.All(r => r.Loadout == "")) { ok = false; return null; }
         return clean;
     }
 
@@ -240,8 +258,10 @@ public sealed partial class QueueWindow
     {
         _gearKept = s.Loadouts?.Select(r => r.Copy()).ToList();
         _gearBox.SetPressedNoSignal(s.Loadouts is { Count: > 0 });
+        LoadOnly(s);
         _gearMonsterCount = 0;
         GearShown();   // (fills the lists)
+        _gearMonsterCount = 0;   // (and may have opened a first row)
         foreach (OptionButton pick in _gearStylePicks) pick.Select(0);
         foreach (GearRow r in _gearMonsters) { r.Monster.Select(null); r.Loadout.Select(0); }
         if (s.Loadouts is { Count: > 0 } rules)
@@ -256,7 +276,9 @@ public sealed partial class QueueWindow
                 }
                 if (_gearMonsterCount >= _gearMonsters.Length) continue;
                 GearRow row = _gearMonsters[_gearMonsterCount++];
-                if (!row.Monster.Select(rule.Against)) row.Monster.ShowMissing(rule.Against, Lang.F("window.not_game", "{name} (not in this game)", ("name", rule.AgainstName)));
+                if (!row.Monster.Select(rule.Against)) row.Monster.ShowMissing(rule.Against, OnlyOn
+                    ? Lang.F("window.only.not_masters", "{name} (not this master's)", ("name", rule.AgainstName))
+                    : Lang.F("window.not_game", "{name} (not in this game)", ("name", rule.AgainstName)));
                 SelectLoadout(row.Loadout, rule.Loadout);
             }
         }
@@ -275,6 +297,7 @@ public sealed partial class QueueWindow
     {
         _gearKept = null;
         _gearBox.SetPressedNoSignal(false);
+        ClearOnly();
         _gearMonsterCount = 0;
         foreach (OptionButton pick in _gearStylePicks) if (pick.ItemCount > 0) pick.Select(0);
         foreach (GearRow r in _gearMonsters) { r.Monster.Select(null); if (r.Loadout.ItemCount > 0) r.Loadout.Select(0); }
@@ -290,7 +313,8 @@ public sealed partial class QueueWindow
         {
             if (!_gearRow.Visible) return "";
             var parts = new List<string> { $"{_gearBox.Text}: {(_gearBox.ButtonPressed ? "on" : "off")}" };
-            if (_gearStyles.Visible)
+            if (_onlyRow.Visible) parts.Add($"{_onlyBox.Text}: {(OnlyOn ? "on" : "off")}");
+            if (_gearStyles.Visible && !OnlyOn)
                 for (int i = 0; i < _gearStylePicks.Length; i++)
                     parts.Add($"{Queue.StyleWords(Queue.CombatStyles[i])}={(_gearStylePicks[i].Selected >= 0 ? _gearStylePicks[i].GetItemText(_gearStylePicks[i].Selected) : "")}");
             foreach (GearRow r in _gearMonsters.Where(r => r.Row.Visible))

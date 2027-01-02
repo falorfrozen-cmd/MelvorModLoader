@@ -35,7 +35,7 @@ public static partial class Queue
     public static readonly string[] CombatStyles = { "MelvorBase:Melee", "MelvorBase:Ranged", "MelvorBase:Magic" };
 
     /// <summary>The most rules for single monsters a step keeps (next to its three style rules).</summary>
-    public const int MostMonsterRules = 3;
+    public const int MostMonsterRules = 5;
 
     /// <summary>The style a monster fights with (its heaviest stance; every monster of the game has stances of one style only).</summary>
     public static CombatStyle? StyleOf(Enemy enemy)

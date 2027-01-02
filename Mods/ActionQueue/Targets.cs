@@ -6,6 +6,7 @@ using GamesByMalcs.Melvor2.Components.Actions;
 using GamesByMalcs.Melvor2.Components.ArtisanAction;
 using GamesByMalcs.Melvor2.Components.CategorizedCraftingAction;
 using GamesByMalcs.Melvor2.Components.CombatAreas;
+using GamesByMalcs.Melvor2.Components.Completion;
 using GamesByMalcs.Melvor2.Components.CraftingAction;
 using GamesByMalcs.Melvor2.Components.SlayerTasks;
 using GamesByMalcs.Melvor2.Conditions;
@@ -103,8 +104,45 @@ public static class Targets
 
     static SlayerEntity? s_slayer;
 
-    static ActiveSlayerMaster? Master(string masterId) =>
+    internal static ActiveSlayerMaster? Master(string masterId) =>
         s_slayer?.Tasks.ActiveMasters.FirstOrDefault(m => m.Key.Id == masterId).Value;
+
+    /// <summary>True when nothing locks this task of the master's: neither its area nor the monster.</summary>
+    internal static bool CanFightTask(ActiveSlayerMaster master, Enemy task)
+    {
+        CombatArea area = master.GetCurrentTaskArea(task);
+        // (the display lists in a lambda of their own, so a game build without them cannot stop every skill's start, 0.24.1)
+        return area.UnlockRequirements.AreMet && task.Requirements.AreMet
+            && GameAllows("the slayer task's display check", static x => x.Area.DisplayRequirements is not { AreMet: false }
+                && x.Task.DisplayRequirements is not { AreMet: false }, (Area: area, Task: task));
+    }
+
+    /// <summary>
+    /// The monsters the master draws a task from, each as likely as the next: all of its areas' but the blocked ones (and
+    /// those a demo leaves out). Locked areas are in it: the game gives tasks there too.
+    /// </summary>
+    static IEnumerable<Enemy> TaskPool(ActiveSlayerMaster master) => master.Data.Areas.SelectMany(a => a.Enemies)
+        .Where(e => !master.IsEnemyBlocked(e) && !e.Requirements.Conditions.Any(c => c is DemoLockedCondition));
+
+    /// <summary>Whether this monster can come up as the master's task, and be fought.</summary>
+    internal static TaskChance ChanceOf(ActiveSlayerMaster master, string monsterId)
+    {
+        Enemy? monster = master.Data.Areas.SelectMany(a => a.Enemies).FirstOrDefault(e => e.Id == monsterId);
+        return monster == null ? TaskChance.NotThisMaster
+            : master.IsEnemyBlocked(monster) ? TaskChance.Blocked
+            : TaskPool(master).Contains(monster) && CanFightTask(master, monster) ? TaskChance.Open : TaskChance.Locked;
+    }
+
+    /// <summary>What the wallet holds of the currency this master's rerolls cost.</summary>
+    internal static long RerollCoins(ActiveSlayerMaster master) => s_slayer!.Tasks.Wallet.GetQuantity(master.Stats.RerollCost.Value.Currency);
+
+    /// <summary>For the window: the currency this master's rerolls cost and what the wallet holds ("Slayer Coins (18,420)", "" for a master this game does not have).</summary>
+    public static string RerollWallet(string masterId) => Master(masterId) is { } master
+        ? Lang.F("window.only.wallet", "{currency} ({have:N0})", ("currency", master.Stats.RerollCost.Value.Currency.DisplayName.Text), ("have", RerollCoins(master))) : "";
+
+    /// <summary>For the window: whether any of these monsters can come up as this master's task, and be fought.</summary>
+    public static bool AnyCanCome(string masterId, IEnumerable<string> monsterIds) =>
+        Master(masterId) is { } master && monsterIds.Any(id => ChanceOf(master, id) == TaskChance.Open);
 
     /// <summary>The skills (and combat) the queue can drive, in the game's own order.</summary>
     public static List<(GameEntity Entity, ActionComponent Action)> Skills(Game game)
@@ -898,13 +936,9 @@ public static class Targets
                 if (master.CurrentTask == null) master.StartInitialTask();   // the same as asking the master for a first task
                 Enemy? task = master.CurrentTask;
                 if (task == null) break;
-                CombatArea? taskArea = master.GetCurrentTaskArea(task);
                 // (a task just given may be a monster the character cannot fight yet: never fought around the locks, 0.21.0)
-                // (the display lists in a lambda of their own, so a game build without them cannot stop every skill's start, 0.24.1)
-                if (taskArea == null || !taskArea.UnlockRequirements.AreMet || !task.Requirements.AreMet
-                    || !GameAllows("the slayer task's display check", static x => x.Area.DisplayRequirements is not { AreMet: false }
-                        && x.Task.DisplayRequirements is not { AreMet: false }, (Area: taskArea, Task: task))) break;
-                combat.Areas.SelectEnemy(taskArea, task);
+                if (!CanFightTask(master, task)) break;
+                combat.Areas.SelectEnemy(master.GetCurrentTaskArea(task), task);
                 if (!c.IsStarted) c.TryStart();
                 break;
             }

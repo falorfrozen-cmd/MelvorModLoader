@@ -171,6 +171,14 @@ public sealed class Step : IGoal
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<LoadoutRule>? Loadouts { get; set; }
 
+    /// <summary>A slayer step's "only these monsters, reroll the rest": it fights only the monsters that have a rule of
+    /// their own in <see cref="Loadouts"/>, and rerolls every other task. Null: it takes every task, as before.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? OnlyListed { get; set; }
+    /// <summary>With <see cref="OnlyListed"/>: no reroll that would leave fewer coins than this (null: it may spend them all).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? KeepCoins { get; set; }
+
     /// <summary>A "Loop until" step's own steps, run as one block again and again until its goal is reached (null: not a loop).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<Step>? Inner { get; set; }
@@ -219,6 +227,7 @@ public sealed class Step : IGoal
         SetOthers((More == null ? new[] { Or } : More.Prepend(Or))!);
         If = Queue.CleanIf(If);
         Loadouts = Queue.CleanLoadouts(Loadouts);
+        Queue.CleanOnly(this);
     }
 
     /// <summary>Puts the goals after the step's own in place (the first in Or, the rest in More), no more than fit.</summary>
@@ -331,7 +340,7 @@ public sealed class Step : IGoal
         : Lang.F("goal.only_if", "{goal}, only if {condition}", ("goal", GoalAndLoadouts), ("condition", Queue.IfText(If)));
 
     /// <summary>The goals, and that the step switches loadouts for each monster (0.23.0; the rules are in its tooltip).</summary>
-    [JsonIgnore] string GoalAndLoadouts => Loadouts is { Count: > 0 }
+    [JsonIgnore] string GoalAndLoadouts => OnlyListed == true ? $"{GoalAlone}, {Queue.OnlyText(this)}" : Loadouts is { Count: > 0 }
         ? Lang.F("goal.with_loadouts", "{goal}, loadout by monster", ("goal", GoalAlone)) : GoalAlone;
 
     [JsonIgnore] string GoalAlone => IsSell ? (Amount <= 0 ? Lang.T("goal.sell_all", "sell all of them") : Lang.F("goal.sell_all_but", "sell all but {amount:N0}", ("amount", Amount)))
@@ -1202,6 +1211,7 @@ public static partial class Queue
         + (s.Mode is { Length: > 0 } || s.Mode == "" && s.Entity is Step.HuntingId or Step.FishingId ? $"|mode {s.Mode}" : "") + (s.Bait == null ? "" : $"|bait {s.Bait}")
         + (s.FishBait == null ? "" : $"|fishbait {s.FishBait}") + (s.ToToolbelt == true ? "|belt" : "")
         + (s.Loadouts is { Count: > 0 } ? "|gear " + string.Join(",", s.Loadouts.Select(r => $"{(r.Monster ? "m:" : "")}{r.Against}={r.Loadout}")) : "")
+        + (s.OnlyListed == true ? $"|only, keep {s.KeepCoins ?? 0}" : "")
         + (s.Inner is { } inner ? $"|loop {(MembersOf(s).Count is int open and > 0 ? open : inner.Count)}" : "")
         + (lanes ? $"|{LaneOf(s)}" : "")));
 
@@ -1896,7 +1906,7 @@ public static partial class Queue
         Entity = s.Entity, TargetId = s.TargetId, Extra = s.Extra, Name = s.Name,
         Until = s.Until, Amount = s.Amount, Subject = s.Subject, SubjectName = s.SubjectName, Lane = s.Lane, Mode = s.Mode, Bait = s.Bait, FishBait = s.FishBait, ToToolbelt = s.ToToolbelt, Or = s.Or?.Copy(),
         More = s.More is { Count: > 0 } ? s.More.Select(g => g.Copy()).ToList() : null, If = s.If?.Copy(),
-        Loadouts = s.Loadouts is { Count: > 0 } ? s.Loadouts.Select(r => r.Copy()).ToList() : null,
+        Loadouts = s.Loadouts is { Count: > 0 } ? s.Loadouts.Select(r => r.Copy()).ToList() : null, OnlyListed = s.OnlyListed, KeepCoins = s.KeepCoins,
         Inner = s.Inner?.Select(Copy).ToList(), CheckEach = s.CheckEach,
     };
 
@@ -1905,6 +1915,7 @@ public static partial class Queue
         && (a.Or == null ? b.Or == null : a.Or.SameAs(b.Or)) && (a.If == null ? b.If == null : a.If.SameAs(b.If))
         && (a.More?.Count ?? 0) == (b.More?.Count ?? 0) && Enumerable.Range(0, a.More?.Count ?? 0).All(i => a.More![i].SameAs(b.More![i]))
         && (a.Loadouts?.Count ?? 0) == (b.Loadouts?.Count ?? 0) && Enumerable.Range(0, a.Loadouts?.Count ?? 0).All(i => a.Loadouts![i].SameAs(b.Loadouts![i]))
+        && a.OnlyListed == b.OnlyListed && a.KeepCoins == b.KeepCoins
         && a.CheckEach == b.CheckEach && (a.Inner?.Count ?? -1) == (b.Inner?.Count ?? -1) && Enumerable.Range(0, a.Inner?.Count ?? 0).All(i => Same(a.Inner![i], b.Inner![i]));
 
     /// <summary>True when the steps on screen differ from the saved queue they came from.</summary>
@@ -2888,6 +2899,7 @@ public static partial class Queue
         if (step.IsUnequip) { Unequip(game, step); return; }
         if (step.IsSwitch || step.IsLoop) { SwitchTo(game, step); return; }
         if (!TakeIf(game, step)) return;
+        if (EndsWhileClosed(game, step, null)) return;
         // Offline progress without the fight's music held (see Offline.FightsAllowed): a fight is neither started nor
         // ended by the queue, the game's music player and its notice would react to it right there. The step waits.
         if (FightsWait && step.Entity == CombatId)
@@ -2903,13 +2915,8 @@ public static partial class Queue
         // A step that switches loadouts for each monster (0.23.0) first puts on the loadout of the monster it starts
         // with, so this is asked of the gear it will fight in; when that monster is not known yet (a dungeon draws its
         // first one), the running step asks it once the monster's loadout is on.
-        bool gearKnown = SwitchBeforeStart(game, step, action);
-        if (WaitsForLoadout(step, action, stop: false)) return;
-        if (action is CombatActionComponent && gearKnown && CannotAttack(game) is { Length: > 0 } cannot)
-        {
-            End(step, StepStatus.Skipped, Lang.F("state.skipped_because", "skipped: {why}", ("why", cannot)));
-            return;
-        }
+        // (A step that rerolls does not know its monster yet: it asks further down, see there.)
+        if (step.OnlyListed != true && !GearReady(game, step, action)) return;
         // "Until this mastery task is complete" for a task this game does not have (another version): never reached.
         if (step.Until == Until.Mastery && Mastery.Find(step.Subject) == null)
         {
@@ -3017,6 +3024,18 @@ public static partial class Queue
         if (step.Run == RunState.Waiting && s_clock < step.RetryAt) return;
         step.RetryAt = s_clock + RetrySeconds;
 
+        // "Only these monsters, reroll the rest": the coins are spent here, once nothing else keeps the step from starting
+        // (a goal reached already, a wait), and the loadout is the one of the monster that came up.
+        if (step.OnlyListed == true)
+        {
+            if (CannotFightAnyListed(game, step, out string none) || !RerollToListed(step, out none))
+            {
+                End(step, step.Ran ? StepStatus.Done : StepStatus.Skipped, step.Ran ? Lang.F("state.done_because", "done: {why}", ("why", none)) : Lang.F("state.skipped_because", "skipped: {why}", ("why", none)));
+                return;
+            }
+            if (!GearReady(game, step, action)) return;
+        }
+
         Target target = step.Target;
         // The character already does just this (the player's half-made potion, a hunt under way, the same fight or
         // dungeon): the step takes it over as it runs. Starting it again would stop it first and throw away the progress
@@ -3086,6 +3105,19 @@ public static partial class Queue
             return;
         }
         NowRunning(game, step, action, othersAtWork ? "started beside the others" : "started");
+    }
+
+    /// <summary>
+    /// Puts on the loadout of the monster a fight step starts with. False when the step does not start: it waits for the
+    /// game to be open, or the player could not attack in that gear and it is skipped.
+    /// </summary>
+    static bool GearReady(Game game, Step step, ActionComponent action)
+    {
+        bool gearKnown = SwitchBeforeStart(game, step, action);
+        if (WaitsForLoadout(step, action, stop: false)) return false;
+        if (action is not CombatActionComponent || !gearKnown || CannotAttack(game) is not { Length: > 0 } cannot) return true;
+        End(step, StepStatus.Skipped, Lang.F("state.skipped_because", "skipped: {why}", ("why", cannot)));
+        return false;
     }
 
     /// <summary>The step's action runs now (started by the step, or taken over as it ran): the step counts from here.</summary>
@@ -3959,6 +3991,7 @@ public static partial class Queue
         if (action == null) { End(step, StepStatus.Skipped, Lang.T("queue.skipped_skill_not_game", "skipped: this skill is not in the game")); return; }
         // Fights waiting offline: a fight step is looked at again when the game is back; the time it fights meanwhile still counts (Time column, "for N minutes").
         if (HandsOff(action)) { if (StepDoing(action, step)) step.Seconds += seconds; return; }
+        if (EndsWhileClosed(game, step, action)) return;
         Target wanted = step.Target;
         Target? now = Targets.Current(action);
         if (now == null)
@@ -4029,10 +4062,14 @@ public static partial class Queue
                 ? Lang.T("queue.done_out_traps_stopped_by", "done: out of traps (it stopped by itself)") : Lang.T("queue.done_stopped_by_itself", "done (it stopped by itself)"));
             return;
         }
+        // "Only these monsters, reroll the rest": the new task is not one of them. (With the game's own Auto Slayer on, the
+        // fight is already on its monster; without it, still on the last one.)
+        bool rerolled = step.OnlyListed == true && !TaskIsListed(step) && (now.Id == step.Following || Targets.IsDoing(action, wanted));
+        if (rerolled && EndsWithoutListed(game, step, action)) return;
         if (!Targets.IsDoing(action, wanted))
         {
             // A slayer step follows its master: the task was completed, so walk to the new task monster.
-            if (step.Extra == Targets.Slayer && now.Id == step.Following)
+            if (step.Extra == Targets.Slayer && (now.Id == step.Following || rerolled))
             {
                 // Next to the queue's other steps, or next to what the player keeps running with Multitask's room: the
                 // new task's monster is taken beside them (a plain start stops everything, and offline Multitask cannot
