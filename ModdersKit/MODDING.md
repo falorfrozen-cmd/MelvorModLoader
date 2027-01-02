@@ -76,6 +76,7 @@ public sealed class ModContext
     public void Log(string message);   // writes "[YourMod] message" to MelvorModLoader.log
     public event Action Frame;         // once per rendered frame; a handler that throws is removed
     public ModWindow AddWindow(string title, Action toggle, Key defaultKey = Key.None);   // loader 0.2.0+, see below
+    public bool HotkeysPaused { get; set; }   // loader 0.3.3+: true while your mod waits for a key, so that no mod window opens
 }
 
 public static class GameAccess

@@ -43,6 +43,7 @@ Your mod's handle to the loader. Keep it in a field.
 | `SceneTree Tree` | Godot's scene tree. Add your nodes to `Tree.Root`; check `Tree.Paused`; listen to `Tree.NodeAdded`. |
 | `void Log(string message)` | Writes `[YourMod] message` to `MelvorModLoader.log`, with the time. |
 | `event Action Frame` | Raised once per rendered frame. Not raised while the game computes offline progress. A handler that throws is removed. |
+| `bool HotkeysPaused` | Set it to `true` while your mod waits for a key, so that the key opens no mod window. See [Pausing the hotkeys](#pausing-the-hotkeys). Since loader 0.3.3. |
 
 ```csharp
 public void OnLoad(ModContext ctx)
@@ -56,6 +57,41 @@ public void OnLoad(ModContext ctx)
 {: .tip }
 > `Frame` runs about 60 times a second. Do cheap checks every frame (a key press) and expensive ones every
 > few frames: `if (++_frame % 30 == 0) { ... }` is twice a second.
+
+### Pausing the hotkeys
+
+The loader checks the keys of all mod windows, and F1 for the Mods menu, once per frame with
+`Input.IsKeyPressed`. Calling `AcceptEvent` in your own window does not stop that. So when your window waits for
+a key ("Press a key..."), pause the loader's keys (since loader 0.3.3):
+
+```csharp
+void StartWaiting() { _waiting = true;  _ctx.HotkeysPaused = true; }
+void StopWaiting()  { _waiting = false; _ctx.HotkeysPaused = false; }   // key chosen, Esc, focus lost, window closed
+
+void OnFrame()   // ctx.Frame += OnFrame; in OnLoad
+{
+    if (_waiting) _ctx.HotkeysPaused = true;   // a pause lasts 30 seconds at most: keep it going while you wait
+}
+```
+
+- A key that is still held when the pause ends does nothing until it is released and pressed again.
+- Every mod has its own pause. The keys work again when the last one has ended.
+- A pause ends by itself after 30 seconds, with a line in the log, so a mod that forgets it or throws does not
+  leave the keys dead. Your mod is not told. Setting `true` again starts the 30 seconds anew, so do that every
+  frame while you wait, as above: a player may take longer to choose.
+- Only the loader's keys are paused. If your mod reads a key itself, do nothing with it while `Hotkeys.Paused` is
+  `true` (any mod pauses) or `Hotkeys.Capturing` is not `null` (the Mods menu waits for a key). Count the key as
+  held during that time, or the press that was just chosen looks like a new one when the pause ends:
+
+```csharp
+if (Hotkeys.Paused || Hotkeys.Capturing != null) { _wasDown = true; return; }
+bool down = Input.IsKeyPressed(Key.F10);
+if (down && !_wasDown) Toggle();
+_wasDown = down;
+```
+
+An older loader does not have these members. If your mod should run there too, use them in a separate method and
+call that inside `try { } catch (MissingMethodException) { }`.
 
 ## `GameAccess`
 

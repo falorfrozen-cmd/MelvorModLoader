@@ -37,6 +37,19 @@ public sealed class ModContext
         Hotkeys.Add(Name, title, toggle, new KeyChord(defaultKey));
 
     /// <summary>
+    /// Set it to true while this mod waits for a key itself ("Press a key..."), and back to false after: until then
+    /// no key opens a mod window or the Mods menu. A key still held at the end does nothing until it is let go. Each
+    /// mod has its own pause, and the keys work again when the last one ends. A pause ends by itself after 30 seconds,
+    /// so a forgotten one does not leave the keys dead; setting true again starts the 30 seconds anew, so set it every
+    /// frame while waiting (the player may take longer). Use it on the main thread. Added in loader 0.3.3.
+    /// </summary>
+    public bool HotkeysPaused
+    {
+        get => Hotkeys.IsPausedBy(this);
+        set => Hotkeys.SetPaused(this, value);
+    }
+
+    /// <summary>
     /// Raised once per rendered frame. A handler that throws is removed.
     /// Not raised while the game is computing offline progress (see <see cref="GameAccess.IsComputingOffline"/>).
     /// </summary>

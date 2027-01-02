@@ -55,6 +55,8 @@ public sealed class ModWindow
     public KeyChord Key { get; internal set; }
     internal Action Toggle { get; }
     internal bool WasDown;
+    /// <summary>A pause just ended: the key does nothing until it has been seen up once.</summary>
+    internal bool WaitForUp;
 
     /// <summary>The key as text ("F8", "Ctrl+M"), or "" when the player switched it off. Show it in your window's
     /// title or Close button, and listen to <see cref="Changed"/> to update it.</summary>
@@ -87,6 +89,11 @@ public static class Hotkeys
     static Button? s_topButton;
     static int s_frame;
     static bool s_escapeWasDown;
+    /// <summary>The mods that pause the keys (<see cref="ModContext.HotkeysPaused"/>), and when each pause runs out.</summary>
+    static readonly Dictionary<ModContext, long> s_paused = new();
+    static bool s_pauseEnded;
+    /// <summary>A pause ends by itself after this long: a mod that forgot it, or threw, must not leave the keys dead.</summary>
+    const long PauseMaxMs = 30_000;
 
     /// <summary>The menu's own entry (key F1 by default, can be changed like the others).</summary>
     public static ModWindow Menu { get; private set; } = null!;
@@ -94,6 +101,9 @@ public static class Hotkeys
     public static bool MenuVisible => s_menu is { Visible: true };
     /// <summary>The window whose new key is being waited for ("Press a key..."), or null.</summary>
     public static ModWindow? Capturing => s_capturing;
+    /// <summary>True while any mod pauses the keys with <see cref="ModContext.HotkeysPaused"/>. A mod that reads a key
+    /// of its own can leave it alone then, too, and count it as held until the pause ends. Added in loader 0.3.3.</summary>
+    public static bool Paused => s_paused.Count > 0;
 
     static string FilePath => Path.Combine(Bootstrap.ModsDir, "hotkeys.json");
 
@@ -161,6 +171,27 @@ public static class Hotkeys
         s_menu?.Rebuild();
     }
 
+    internal static bool IsPausedBy(ModContext mod) => s_paused.ContainsKey(mod);
+
+    internal static void SetPaused(ModContext mod, bool paused)
+    {
+        if (paused) s_paused[mod] = System.Environment.TickCount64 + PauseMaxMs;
+        else if (s_paused.Remove(mod)) s_pauseEnded = true;
+    }
+
+    /// <summary>Ends the pauses that ran out. True while one is left.</summary>
+    static bool StillPaused()
+    {
+        if (s_paused.Count == 0) return false;
+        long now = System.Environment.TickCount64;
+        foreach (ModContext mod in s_paused.Where(p => now >= p.Value).Select(p => p.Key).ToList())
+        {
+            SetPaused(mod, false);
+            mod.Log($"The hotkeys were still paused after {PauseMaxMs / 1000} seconds and work again.");
+        }
+        return s_paused.Count > 0;
+    }
+
     static void Save()
     {
         try { File.WriteAllText(FilePath, JsonSerializer.Serialize(s_saved, new JsonSerializerOptions { WriteIndented = true })); }
@@ -179,7 +210,16 @@ public static class Hotkeys
     internal static void OnFrame(SceneTree tree)
     {
         if (++s_frame % 60 == 0) PlaceButton(tree);
+        bool paused = StillPaused();
         if (s_capturing != null) { Capture(); return; }
+        if (paused) return;
+        if (s_pauseEnded)
+        {
+            // a key held since the pause must not fire, also not as another window's key once its Ctrl is let go
+            s_pauseEnded = false;
+            s_escapeWasDown = true;
+            foreach (ModWindow w in s_windows) w.WaitForUp = true;
+        }
         if (s_ignoreUntilUp != Key.None)
         {
             if (Input.IsKeyPressed(s_ignoreUntilUp)) return;
@@ -194,6 +234,11 @@ public static class Hotkeys
         foreach (ModWindow w in s_windows.ToList())
         {
             if (w.Key.IsNone) { w.WasDown = false; continue; }
+            if (w.WaitForUp)
+            {
+                if (Input.IsKeyPressed(w.Key.Key)) continue;
+                w.WaitForUp = false;
+            }
             bool down = Input.IsKeyPressed(w.Key.Key) && w.Key.Ctrl == ctrl && w.Key.Shift == shift && w.Key.Alt == alt;
             bool pressed = down && !w.WasDown;
             w.WasDown = down;
