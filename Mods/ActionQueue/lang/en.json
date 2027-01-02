@@ -790,7 +790,7 @@
   "window.now_pick_skill_until_then": "Now pick the skill. Until then the queue has no stop of its own.",
   "window.once_reached_every_step_stops": "Once this is reached, every step stops and the queue ends, also with \"Repeat the queue\" on\nand in lanes. The action you picked for when the queue is done then takes over (or the saved queue you picked).\nE.g. thieve, fish and cook round after round until 1 Bandit Gloves is in the bank, then stop.\n\"at once\" stops in the middle of a step; \"when a round is over\" lets the round finish first (the sale at the end still happens).",
   "window.only.box": "only these monsters, reroll the rest",
-  "window.only.hint_cost": "About {rerolls:0.#} rerolls for each task, {coins:N0} {currency} (one costs {cost:N0}).",
+  "window.only.hint_cost": "About {rerolls:0.#} reroll(s) for each task, {coins:N0} {currency} (one costs {cost:N0}).",
   "window.only.hint_none": "None of these monsters can come up now (blocked, or not unlocked yet): the step would be skipped.",
   "window.only.hint_offline": "A reroll also drops the progress of the task it replaces. It rerolls while the game is closed too, but loadouts are only switched while it is open: a monster that needs another one waits for you.",
   "window.only.hint_pick": "Pick the monsters to fight. A reroll costs {cost:N0} {currency}.",

@@ -58,7 +58,7 @@ public sealed partial class QueueWindow
         _onlyCurrency.Text = odds.Currency;
         string cost = monsters.Count == 0 ? Lang.F("window.only.hint_pick", "Pick the monsters to fight. A reroll costs {cost:N0} {currency}.", ("cost", odds.Cost), ("currency", odds.Currency))
             : odds.Rerolls is not { } rerolls ? Lang.T("window.only.hint_none", "None of these monsters can come up now (blocked, or not unlocked yet): the step would be skipped.")
-            : Lang.F("window.only.hint_cost", "About {rerolls:0.#} rerolls for each task, {coins:N0} {currency} (one costs {cost:N0}).", ("rerolls", rerolls), ("coins", Math.Round(rerolls * odds.Cost)), ("currency", odds.Currency), ("cost", odds.Cost));
+            : Lang.F("window.only.hint_cost", "About {rerolls:0.#} reroll(s) for each task, {coins:N0} {currency} (one costs {cost:N0}).", ("rerolls", rerolls), ("coins", Math.Round(rerolls * odds.Cost)), ("currency", odds.Currency), ("cost", odds.Cost));
         _onlyHint.Text = cost + " " + Lang.T("window.only.hint_offline", "A reroll also drops the progress of the task it replaces. It rerolls while the game is closed too, but loadouts are only switched while it is open: a monster that needs another one waits for you.");
     }
 
