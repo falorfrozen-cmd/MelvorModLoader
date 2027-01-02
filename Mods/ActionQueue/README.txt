@@ -88,7 +88,8 @@ columns' widths; a double-click on one puts the normal widths back. All of it is
      that is a setting of the step itself, with no Equip step (see TOOLBELT).
   2e. For a slayer step or a dungeon, tick "switch loadout for each monster" to give melee,
      ranged and magic monsters a loadout each, and a few single monsters one of their own
-     (see LOADOUT BY MONSTER).
+     (see LOADOUT BY MONSTER). A slayer step can also fight only the monsters you list and
+     reroll every other task (see ONLY THESE SLAYER MONSTERS).
   3. "Add step". Repeat for the next steps, then "Start the queue".
   New steps go to the end of the list. Tick "Add at the top" (top right, in the row with
   "Saved queues") to put them first instead: the button then reads "Add step at the top",
@@ -359,7 +360,7 @@ step's goals. A second row appears:
     fights with that style. It is one of the game's four loadouts, with its gear, food,
     prayers and spells. "(keep)" switches nothing for them. The combat triangle helps here:
     magic does best against melee monsters, melee against ranged ones, ranged against magic.
-  - "+ one monster" adds a row for one monster, up to three: its own loadout, which comes
+  - "+ one monster" adds a row for one monster, up to five: its own loadout, which comes
     before its style's. "(keep)" on such a row means no switch for that monster at all. The
     step's own monsters (the master's areas, the dungeon's) are at the top of that list.
   - Next to the box, a slayer step shows the master's task now and the loadout it would get.
@@ -389,7 +390,27 @@ from starting when the rule names another one.
   - With lanes, an Equip or Unequip step in another lane changes the same gear the fight
     uses.
   - Elements (fire, water...) are not part of the rules.
-  - A share code with these rules starts with AQ12: (older versions refuse it).
+  - A share code with these rules starts with AQ12:, or AQ23: with more than three single
+    monsters (older versions refuse it).
+
+
+ONLY THESE SLAYER MONSTERS
+--------------------------
+Choose "Slayer tasks of ..." and tick "only these monsters, reroll the rest". List up to five
+of that master's monsters, each with a loadout or "(keep)". When the step starts, and after
+each completed task, it pays the master for another task until one of your monsters comes up.
+  - Under the rows you see about how many rerolls and coins each task takes. Every monster
+    of the master that is not blocked is equally likely, also one you have not unlocked.
+  - "keep at least" is the number of coins no reroll goes below. When the next one would,
+    the step is over, says so, and the queue goes on.
+  - Nothing is paid when no monster of the list can come up (blocked, its area or the
+    monster locked, or another master's), when the step's goal is reached already, or when
+    you could not attack (with "(keep)" for all of them). The step then says why it ended.
+  - After 200 rerolls in a row without one of your monsters the step is over too.
+  - A reroll drops the progress of the task it replaces, as the game's own button does.
+  - It rerolls while the game is closed too. Loadouts are only switched while it is open: a
+    monster that needs another one than the one on waits for you.
+  - A share code with such a step starts with AQ23: (older versions refuse it).
 
 
 FOOD
@@ -790,7 +811,8 @@ Press "Saved queues" at the top of the window.
     step, AQ17:...; with a fishing step's own priority fish or bait, AQ18:...; with a Buy
     step, AQ19:...; with a goal or an "only if" about how many the toolbelt holds, or a
     step that puts what it makes in the toolbelt, AQ20:...; with "only this many Prayer
-    Points are left", AQ21:...). Paste it in a chat. A
+    Points are left", AQ21:...; with a slayer step that rerolls, or more than three monsters
+    with a loadout of their own, AQ23:...). Paste it in a chat. A
     version older than 0.10 cannot read an AQ2 code, one older than 0.12 an AQ3 code, one
     older than 0.13 an AQ4 code, one older than 0.15 an AQ5 code, one older than 0.17 an AQ6
     code, one older than 0.18 an AQ7 code, one older than 0.19 an AQ8 code, one older than

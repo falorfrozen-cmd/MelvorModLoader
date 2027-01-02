@@ -69,6 +69,9 @@ public static class Share
     public const string Prefix20 = "AQ20:";
     /// <summary>Codes with "only this many Prayer Points are left": an older version refuses them instead of fighting on for ever.</summary>
     public const string Prefix21 = "AQ21:";
+    /// <summary>Codes with a slayer step that rerolls, or with more than three monsters that have a loadout of their own: an
+    /// older version refuses them instead of fighting every task. (AQ22 is left for another change.)</summary>
+    public const string Prefix23 = "AQ23:";
 
     static bool UsesNew(Step s) => s.Or != null || s.Until > Until.Spent || s.IsEquip || s.IsSwitch;
     static bool Uses018(Step s) => Techniques.Is(s.Subject) || s.Others.Any(g => Techniques.Is(g.Subject));
@@ -85,6 +88,7 @@ public static class Share
     static bool UsesBuy(Step s) => s.IsBuy;
     static bool UsesFishSetup(Step s) => s.Entity == Step.FishingId && (s.Mode != null || s.FishBait != null);
     static bool UsesPrayerLeft(Step s) => s.Until == Until.PrayerLeft || s.Others.Any(g => g.Until == Until.PrayerLeft);
+    static bool UsesReroll(Step s) => s.OnlyListed == true || s.Loadouts?.Count(r => r.Monster) > 3;
     static bool Uses015(Step s) => s.Or != null && s.More is { Count: > 0 };
     static bool Uses017(Step s) => s.IsToolbelt || s.Until == Until.ToolRunsOut || s.Others.Any(g => g.Until == Until.ToolRunsOut);
     static bool Uses013(Step s) => s.Until == Until.FoodRunsOut || s.Others.Any(g => g.Until == Until.FoodRunsOut) || s.IsFood;
@@ -137,6 +141,10 @@ public static class Share
         public bool? Y { get; set; }          // a loop's goal is looked at after each step (missing: as each round starts)
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public bool? Q { get; set; }          // what it makes goes into the toolbelt as it is made (missing: no)
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public bool? R { get; set; }          // a slayer step that fights only the monsters in G and rerolls the rest (missing: no)
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public long? V { get; set; }          // the coins it keeps then (missing: none)
     }
 
     sealed class PackedRule
@@ -179,7 +187,8 @@ public static class Share
         byte[] json = JsonSerializer.SerializeToUtf8Bytes(packed);
         using var buffer = new MemoryStream();
         using (var deflate = new DeflateStream(buffer, CompressionLevel.SmallestSize, leaveOpen: true)) deflate.Write(json, 0, json.Length);
-        string head = steps.Any(s => UsesPrayerLeft(s) || s.Inner?.Any(UsesPrayerLeft) == true) ? Prefix21
+        string head = steps.Any(s => UsesReroll(s) || s.Inner?.Any(UsesReroll) == true) ? Prefix23
+            : steps.Any(s => UsesPrayerLeft(s) || s.Inner?.Any(UsesPrayerLeft) == true) ? Prefix21
             : steps.Any(s => UsesToolIf(s) || s.Inner?.Any(UsesToolIf) == true) ? Prefix20
             : steps.Any(s => UsesBuy(s) || s.Inner?.Any(UsesBuy) == true) ? Prefix19
             : steps.Any(s => UsesFishSetup(s) || s.Inner?.Any(UsesFishSetup) == true) ? Prefix18 : steps.Any(s => s.IsLoop) ? Prefix17 : Head(steps, stop, stopAtEnd);
@@ -193,7 +202,8 @@ public static class Share
                 O = s.Or == null ? null : new PackedGoal { U = (int)s.Or.Until, A = s.Or.Amount, J = s.Or.Subject, K = Named(s.Or.Until, s.Or.Subject, s.Or.SubjectName) },
                 P = s.Or == null || s.More is not { Count: > 0 } ? null : s.More.Select(g => new PackedGoal { U = (int)g.Until, A = g.Amount, J = g.Subject, K = Named(g.Until, g.Subject, g.SubjectName) }).ToList(),
                 C = s.If == null ? null : new PackedGoal { U = (int)s.If.Until, A = s.If.Amount, J = s.If.Subject, K = s.If.SubjectName, T = s.If.Than, TN = s.If.ThanName },
-                G = s.Loadouts is not { Count: > 0 } ? null : s.Loadouts.Select(r => new PackedRule { A = r.Against, N = r.AgainstName, M = r.Monster, L = r.Loadout, K = r.LoadoutName }).ToList() ,
+                G = s.Loadouts is not { Count: > 0 } ? null : s.Loadouts.Select(r => new PackedRule { A = r.Against, N = r.AgainstName, M = r.Monster, L = r.Loadout, K = r.LoadoutName }).ToList(),
+                R = s.OnlyListed == true ? true : null, V = s.OnlyListed == true ? s.KeepCoins : null,
                 I = s.IsLoop ? (s.Inner ?? new()).Select(Pack).ToList() : null, Y = s.IsLoop && s.CheckEach == true ? true : null };
 
     public static bool TryImport(string? code, out string name, out List<Step> steps, out bool repeat, out string problem) =>
@@ -213,14 +223,14 @@ public static class Share
         code = new string((code ?? "").Where(c => !char.IsWhiteSpace(c)).ToArray());
         if (code.Length == 0) { problem = Lang.T("share.there_no_code_read_paste", "There is no code to read. Paste one into the box first."); return false; }
         if (code.Length > MaxCodeLength) { problem = Lang.T("share.text_too_long_share_code", "That text is too long to be a share code."); return false; }
-        string prefix = new[] { Prefix21, Prefix20, Prefix19, Prefix18, Prefix17, Prefix15, Prefix14, Prefix12, Prefix11, Prefix10, Prefix9, Prefix8, Prefix7, Prefix6, Prefix5, Prefix4, Prefix3, Prefix2 }.FirstOrDefault(p => code.StartsWith(p, StringComparison.Ordinal)) ?? Prefix;
+        string prefix = new[] { Prefix23, Prefix21, Prefix20, Prefix19, Prefix18, Prefix17, Prefix15, Prefix14, Prefix12, Prefix11, Prefix10, Prefix9, Prefix8, Prefix7, Prefix6, Prefix5, Prefix4, Prefix3, Prefix2 }.FirstOrDefault(p => code.StartsWith(p, StringComparison.Ordinal)) ?? Prefix;
         if (!code.StartsWith(prefix, StringComparison.Ordinal))
         {
-            // "AQ22:..." and later (and AQ16): made by a newer Action Queue than this one.
+            // "AQ24:..." and later (and AQ16, AQ22): made by a newer Action Queue than this one.
             int colon = code.IndexOf(':');
             problem = colon > 2 && colon <= 6 && code.StartsWith("AQ", StringComparison.Ordinal) && code[2..colon].All(char.IsDigit)
                 ? Lang.T("share.code_was_made_by_newer", "That code was made by a newer version of Action Queue. Update the mod to read it.")
-                : Lang.T("share.not_a_share_code", "That is not an Action Queue share code (it must start with AQ1: to AQ21:).");
+                : Lang.T("share.not_a_share_code", "That is not an Action Queue share code (it must start with AQ1: to AQ23:).");
             return false;
         }
 
@@ -290,6 +300,8 @@ public static class Share
             || s.F != null && s.E != Step.FishingId   // (fishing steps only)
             || s.G != null && (s.G.Count == 0 || s.G.Count > Queue.CombatStyles.Length + Queue.MostMonsterRules || s.E != "MelvorBase:Combat"   // (fight steps only)
                 || Queue.CleanLoadouts(RulesOf(s.G)) is not { } clean || clean.Count != s.G.Count)
+            || s.R != null && (s.E != "MelvorBase:Combat" || s.X != Targets.Slayer || s.G?.Any(r => r.M) != true)   // (slayer steps with a list only)
+            || s.V != null && (s.R != true || s.V is < 0 or > Queue.MaxKeepCoins)
             || s.I != null && (!outer || s.E != Step.LoopEntity)   // (a loop with no steps is kept: it is skipped when it runs)
             || s.E == Step.LoopEntity && (s.I == null || !outer)
             || s.E != Step.LoopEntity && (StepTool(s, s.U) || s.O != null && StepTool(s, s.O.U) || s.P != null && s.P.Any(g => StepTool(s, g.U)))   // (a loop's goal, or "until the toolbelt holds" what the step puts in it)
@@ -304,7 +316,7 @@ public static class Share
             Or = s.O == null ? null : new Goal { Until = (Until)s.O.U, Amount = s.O.A, Subject = Clip(s.O.J), SubjectName = Clip(s.O.K) },
             More = s.P is { Count: > 0 } ? s.P.Select(g => new Goal { Until = (Until)g.U, Amount = g.A, Subject = Clip(g.J), SubjectName = Clip(g.K) }).ToList() : null,
             If = s.C == null ? null : IfOf(s.C),
-            Loadouts = s.G == null ? null : Queue.CleanLoadouts(RulesOf(s.G)),
+            Loadouts = s.G == null ? null : Queue.CleanLoadouts(RulesOf(s.G)), OnlyListed = s.R == true ? true : null, KeepCoins = s.V is > 0 ? s.V : null,
         };
         if (s.I != null)
         {
